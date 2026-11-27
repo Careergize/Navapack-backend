@@ -18,6 +18,7 @@ def index(request):
 urlpatterns = [
     path("", index, name="index"),
     path("admin/", admin.site.urls),
+    path("api/erp/", include("accounts.erp_urls")),
     path("api/", include("products.urls")),
     path("api/", include("Auth.urls")),
     path("api/", include("marketing.urls")),

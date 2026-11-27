@@ -52,6 +52,12 @@ INSTALLED_APPS = [
     "Auth",
     'auditlog',
     'marketing',
+    'accounts',
+    'erp',
+    'quotations',
+    'inventory',
+    'accounting.apps.AccountingConfig',
+    'finance_gateway.apps.FinanceGatewayConfig',
 ]
 
 
@@ -123,7 +129,12 @@ DATABASES = {
     }
 }
 
-
+# DATABASES = {
+#     'default': {
+#         'ENGINE': 'django.db.backends.sqlite3',
+#         'NAME': BASE_DIR / 'db.sqlite3',
+#     }
+# }
 # =========================================================
 # PASSWORD VALIDATION
 # =========================================================
@@ -226,6 +237,7 @@ CORS_ALLOWED_ORIGINS = [
     # Local development
     "http://localhost:5173",
     "http://localhost:3000",
+    "http://localhost:3001",
 ]
 
 # Enable this if your frontend sends cookies / session credentials with
@@ -298,3 +310,32 @@ STORAGES = {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
+
+
+# Integrated ERP retains its own role-bearing identities alongside HR/Marketing.
+NAVAPACK_OPERATIONAL_POLICY = 'navapack-owner-approved-2026-10-25'
+REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {'erp_login': '10/min', 'anon': '30/min', 'user': '300/min'}
+FINANCE_FRAPPE_URL = os.getenv('FINANCE_FRAPPE_URL', '')
+FINANCE_FRAPPE_IDENTITY = os.getenv('FINANCE_FRAPPE_IDENTITY', '')
+FINANCE_FRAPPE_API_KEY = os.getenv('FINANCE_FRAPPE_API_KEY', '')
+FINANCE_FRAPPE_API_SECRET = os.getenv('FINANCE_FRAPPE_API_SECRET', '')
+FINANCE_GATEWAY_ACCESS_ENABLED = False
+FINANCE_GATEWAY_READS_ENABLED = False
+FINANCE_GATEWAY_DESTINATIONS = {}
+QUOTATION_LOGO_PATH = BASE_DIR / 'quotations' / 'assets' / 'Nava-logo.png'
+EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_HOST = os.getenv('EMAIL_HOST', '')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'true').lower() == 'true'
+EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', 'false').lower() == 'true'
+EMAIL_TIMEOUT = 30
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', '')
+WHATSAPP_ACCESS_TOKEN = os.getenv('WHATSAPP_ACCESS_TOKEN', '')
+WHATSAPP_PHONE_NUMBER_ID = os.getenv('WHATSAPP_PHONE_NUMBER_ID', '')
+WHATSAPP_GRAPH_VERSION = os.getenv('WHATSAPP_GRAPH_VERSION', '')
+WHATSAPP_TEMPLATE_NAME = os.getenv('WHATSAPP_TEMPLATE_NAME', '')
+WHATSAPP_TEMPLATE_LANGUAGE = os.getenv('WHATSAPP_TEMPLATE_LANGUAGE', 'en')
+from corsheaders.defaults import default_headers
+CORS_ALLOW_HEADERS = (*default_headers, 'x-accounting-company')

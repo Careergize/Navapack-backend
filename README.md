@@ -1,5 +1,53 @@
 # Navapack Backend
 
+## Integrated ERP
+
+This Django project now hosts HR/Marketing and the existing ERP apps:
+`accounts`, `erp`, `inventory`, `quotations`, `accounting`, and `finance_gateway`.
+Start this backend on port 8000 and `Navapack-UI` on port 3000/3001. The original
+ERP sibling projects are retained as source references, with no runtime dependency.
+
+ERP APIs are namespaced under `/api/erp/`, including `/auth/login/`, `/auth/me/`,
+`/auth/refresh/`, `/auth/logout/`, `/production-workflow/`, `/raw-inventory/`,
+`/accounting/`, `/quotations/`, `/customers/` and `/finished-stock/`.
+The existing `/api/login/`, `/api/users/`, marketing and public product routes
+retain their behavior. ERP product, unit and user models are distinct from the
+existing marketing models; their routes do not collide.
+
+Install `requirements.txt` and run `python manage.py migrate`. The default Django
+user remains unchanged for HR/Marketing; `accounts.User` preserves ERP identities,
+assigned roles and permissions. ERP foreign keys point explicitly to that model.
+ERP JWT sessions use access/refresh tokens, rotating refresh identifiers and
+server-side revocation, independently of the HR/Marketing token API.
+
+For a first-time SQLite import into an unused ERP schema:
+
+```powershell
+python manage.py import_erp_database ..\ERP-Backend\db.sqlite3
+```
+
+Back up the destination database first. The importer opens the source read-only,
+preserves ERP primary keys and password hashes, remaps content types/permissions,
+and validates foreign keys before committing. It refuses to overwrite existing
+ERP operational records. It replaces migration-seeded ERP reference data only;
+existing HR/Marketing users and records are preserved. The local integration
+backup is `.local/pre-erp-integration.sqlite3` and is excluded from Git.
+This importer targets SQLite; production PostgreSQL cutover requires a separate
+data migration. No production deployment has been performed.
+
+External Finance/Frappe launch remains disabled. Configure server email/WhatsApp
+settings explicitly before using those delivery features. Original ERP modules
+retain their existing persistence and workflow limitations.
+
+Run backend regressions against the disposable test database:
+
+```powershell
+python manage.py test --settings=navapackbackend.test_settings --noinput
+```
+
+The test settings use a fast password hasher only for tests; the running server
+continues to use its normal password hashing configuration.
+
 ## Setup
 
 ```powershell
