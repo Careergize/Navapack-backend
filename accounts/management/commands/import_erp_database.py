@@ -36,6 +36,9 @@ class Command(BaseCommand):
             tables = sorted(t for t in connection.introspection.table_names() if t.startswith(PREFIXES))
             if not {'accounts_user', 'erp_unit', 'inventory_rawmaterial'} <= source_tables:
                 raise CommandError('Source is not a migrated ERP database.')
+            for table in sorted(source_tables - set(tables)):
+                if table.startswith(PREFIXES) and src.execute(f'SELECT COUNT(*) FROM {quote(table)}').fetchone()[0]:
+                    raise CommandError(f'Source contains records in unsupported table {table}; refusing a partial import.')
             with connection.cursor() as cursor:
                 for table in tables:
                     cursor.execute(f'SELECT COUNT(*) FROM {quote(table)}')

@@ -4,7 +4,9 @@
 
 This Django project now hosts HR/Marketing and the existing ERP apps:
 `accounts`, `erp`, `inventory`, `quotations`, `accounting`, and `finance_gateway`.
-Start this backend on port 8000 and `Navapack-UI` on port 3000/3001. The original
+Start this backend locally with `python manage.py runserver 8000 --settings=navapackbackend.local_settings`
+and `Navapack-UI` on port 3000/3001. The explicit local settings use the migrated
+SQLite database and preserve the main settings' PostgreSQL configuration. The original
 ERP sibling projects are retained as source references, with no runtime dependency.
 
 ERP APIs are namespaced under `/api/erp/`, including `/auth/login/`, `/auth/me/`,
@@ -23,7 +25,8 @@ server-side revocation, independently of the HR/Marketing token API.
 For a first-time SQLite import into an unused ERP schema:
 
 ```powershell
-python manage.py import_erp_database ..\ERP-Backend\db.sqlite3
+python manage.py migrate --settings=navapackbackend.local_settings
+python manage.py import_erp_database ..\ERP-Backend\db.sqlite3 --settings=navapackbackend.local_settings
 ```
 
 Back up the destination database first. The importer opens the source read-only,
