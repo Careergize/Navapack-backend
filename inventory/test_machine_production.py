@@ -3,15 +3,16 @@ from django.test import TestCase
 from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models import User, Role
 from .machine_views import MachineProductionEntries, InventoryMachines, InventoryMachineDetail
-from .machine_models import MachineProductionEntry
-from erp.models import ProductionMachine, ProductionProcess
+from .machine_models import MachineProductionEntry, DailyRollSequence
+from erp.models import ProductionMachine, ProductionProcess, SharedEntry
 
 
 class MachineProductionTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='machine-test', assigned_role=Role.objects.get(code='production_operator'))
         self.factory = APIRequestFactory()
-        self.machine = ProductionMachine.objects.create(name='Bag machine 1', data={'active': True})
+        SharedEntry.objects.create(key='master-departments', content=[{'id': 'bag', 'name': 'Bag Machine'}, {'id': 'printing', 'name': 'Printing'}, {'id': 'production', 'name': 'Production'}], updated_by=self.user)
+        self.machine = ProductionMachine.objects.create(name='Bag machine 1', data={'active': True, 'departmentId': 'bag', 'department': 'Bag Machine'})
         self.payload = dict(id=str(uuid.uuid4()), date='2026-01-01', machine='Bag machine 1', process='Bag making', shift='Night', start_time='22:00', end_time='06:00', overnight=True, idle_minutes=30, item='7 x 12', roll_weight_kg='88.500', output_weights_kg=['6.400', '6.400', '6.500'], waste_kg='3.500', operator='Operator A')
         self.payload['machine_record'] = str(self.machine.pk)
 
@@ -25,6 +26,8 @@ class MachineProductionTests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data['running_minutes'], 450)
         self.assertEqual(response.data['output_kg'], '19.300')
+        self.assertEqual(response.data['department'], 'Bag Machine')
+        self.assertEqual(response.data['department_master_id'], 'bag')
         self.assertEqual(self.call().status_code, 200)
         self.assertEqual(MachineProductionEntry.objects.count(), 1)
         self.payload['waste_kg'] = '4.000'
@@ -129,3 +132,56 @@ class MachineProductionTests(TestCase):
         row = next(m for m in response.data['machines'] if m['id'] == str(self.machine.pk))
         for field in ('manufacturer', 'model_number', 'serial_number', 'location'):
             self.assertNotIn(field, row)
+
+    def test_machine_department_link_and_snapshot(self):
+        manager = User.objects.create_user(username='dept-manager', assigned_role=Role.objects.get(code='store_keeper'))
+        response = self.machine_call('post', {'name': 'Linked machine', 'departmentId': 'printing', 'department': 'Untrusted name'}, manager)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['department'], 'Printing')
+        self.assertEqual(response.data['departmentId'], 'printing')
+        self.assertEqual(self.machine_call('post', {'name': 'Unknown dept', 'departmentId': 'unknown'}, manager).status_code, 400)
+        self.assertEqual(self.machine_call('post', {'name': 'No dept'}, manager).status_code, 400)
+        self.assertEqual(self.call().status_code, 201)
+        self.machine.data['departmentId'] = 'printing'
+        self.machine.data['department'] = 'Printing'
+        self.machine.save()
+        self.assertEqual(self.call().status_code, 200)
+        self.assertEqual(MachineProductionEntry.objects.get().department, 'Bag Machine')
+
+    def test_date_and_saved_machine_filters_work_together(self):
+        self.assertEqual(self.call().status_code, 201)
+        other = ProductionMachine.objects.create(name='Bag machine 10', data={'active': True})
+        self.assertEqual(self.call(data={**self.payload, 'id': str(uuid.uuid4()), 'machine_record': other.pk}).status_code, 201)
+        self.assertEqual(self.call(data={**self.payload, 'id': str(uuid.uuid4()), 'date': '2026-01-02'}).status_code, 201)
+        # Identity filtering includes the saved entry after a machine rename/deactivation.
+        self.machine.name = 'Renamed bag machine'
+        self.machine.data['active'] = False
+        self.machine.save()
+        response = self.call('get', {'date_from': '2026-01-01', 'date_to': '2026-01-01', 'machine_record': self.machine.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([str(row['id']) for row in response.data['entries']], [self.payload['id']])
+        self.assertEqual(len(self.call('get', {}).data['entries']), 3)
+        self.assertEqual(self.call('get', {'date_from': '2026-01-02', 'date_to': '2026-01-01'}).status_code, 400)
+
+    def test_roll_numbers_use_entry_date_and_daily_sequence(self):
+        first = self.call()
+        self.assertEqual(first.data['roll_number'], 'ROLL-20260101-0001')
+        retry = self.call()
+        self.assertEqual(retry.data['roll_number'], first.data['roll_number'])
+        self.assertEqual(DailyRollSequence.objects.get(date='2026-01-01').last_number, 1)
+        second = self.call(data={**self.payload, 'id': str(uuid.uuid4()), 'roll_number': 'CLIENT-OVERRIDE'})
+        self.assertEqual(second.data['roll_number'], 'ROLL-20260101-0002')
+        next_day = self.call(data={**self.payload, 'id': str(uuid.uuid4()), 'date': '2026-01-02'})
+        self.assertEqual(next_day.data['roll_number'], 'ROLL-20260102-0001')
+        self.assertEqual(self.call(data={**self.payload, 'date': '2026-01-02'}).status_code, 409)
+
+    def test_roll_number_validation_failures_and_legacy_collision(self):
+        self.assertEqual(self.call(data={**self.payload, 'waste_kg': '-1'}).status_code, 400)
+        self.assertFalse(DailyRollSequence.objects.exists())
+        self.assertEqual(self.call().status_code, 201)
+        MachineProductionEntry.objects.filter(pk=self.payload['id']).update(roll_number='ROLL-20260101-0002', roll_sequence=None)
+        response = self.call(data={**self.payload, 'id': str(uuid.uuid4())})
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['roll_number'], 'ROLL-20260101-0003')
+        original = self.call()
+        self.assertEqual(original.data['roll_number'], 'ROLL-20260101-0002')

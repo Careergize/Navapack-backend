@@ -3,6 +3,21 @@
 from django.db import migrations, models
 
 
+def link_existing_machines(apps, schema_editor):
+    SharedEntry = apps.get_model('erp', 'SharedEntry')
+    Machine = apps.get_model('erp', 'ProductionMachine')
+    entry = SharedEntry.objects.filter(pk='master-departments').first()
+    departments = entry.content if entry else []
+    for machine in Machine.objects.all():
+        if machine.data.get('departmentId'):
+            continue
+        name = str(machine.data.get('department', '')).strip().casefold()
+        matches = [d for d in departments if str(d.get('name', '')).strip().casefold() == name]
+        if len(matches) == 1 and matches[0].get('id') is not None:
+            machine.data = {**machine.data, 'departmentId': str(matches[0]['id']), 'department': matches[0]['name']}
+            machine.save(update_fields=['data'])
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -15,6 +30,7 @@ class Migration(migrations.Migration):
             name='department',
             field=models.CharField(blank=True, max_length=150),
         ),
+        migrations.RunPython(link_existing_machines, migrations.RunPython.noop),
         migrations.AddField(
             model_name='machineproductionentry',
             name='department_master_id',

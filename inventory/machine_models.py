@@ -3,6 +3,11 @@ from django.db import models
 from django.utils import timezone
 
 
+class DailyRollSequence(models.Model):
+    date = models.DateField(primary_key=True)
+    last_number = models.PositiveIntegerField(default=0)
+
+
 class MachineProductionEntry(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     date = models.DateField(db_index=True, default=timezone.localdate, blank=True)
@@ -20,6 +25,7 @@ class MachineProductionEntry(models.Model):
     cutting_size = models.CharField(max_length=100, blank=True)
     pieces_per_packet = models.PositiveIntegerField(null=True, blank=True)
     roll_number = models.CharField(max_length=100, blank=True)
+    roll_sequence = models.PositiveIntegerField(null=True, blank=True, editable=False)
     roll_weight_kg = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     temperature_c = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
     cartons = models.PositiveIntegerField(null=True, blank=True)
@@ -33,6 +39,7 @@ class MachineProductionEntry(models.Model):
     class Meta:
         ordering = ['-date', '-created_at']
         constraints = [
+            models.UniqueConstraint(fields=['date', 'roll_sequence'], name='machine_daily_roll_sequence_unique'),
             models.CheckConstraint(condition=models.Q(roll_weight_kg__gt=0), name='machine_roll_positive'),
             models.CheckConstraint(condition=models.Q(waste_kg__gte=0), name='machine_waste_nonnegative'),
         ]

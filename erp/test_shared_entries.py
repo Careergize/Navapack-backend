@@ -2,7 +2,7 @@ from uuid import uuid4
 from accounts.identity import get_user_model
 from django.core.exceptions import ValidationError
 from rest_framework.test import APITestCase
-from .models import SharedEntry, EntryRevision
+from .models import SharedEntry, EntryRevision, ProductionMachine
 from accounts.models import Role
 
 
@@ -72,6 +72,24 @@ class SharedEntryTests(APITestCase):
         response = self.client.get('/api/erp/shared-entries/').data
         self.assertNotIn('commercial-prospects', response['readable'])
         self.assertEqual(response['entries'], [])
+
+    def test_department_add_rename_and_delete_protection(self):
+        departments = [{'id': 'bag', 'name': 'Bag Machine'}, {'id': 'slitting', 'name': 'Slitting'}]
+        self.assertEqual(self.save('master-departments', departments).status_code, 200)
+        machine = ProductionMachine.objects.create(name='Bag 1', data={'department': 'Bag Machine'})
+        renamed = [{'id': 'bag', 'name': 'Bag Making'}, departments[1]]
+        self.assertEqual(self.save('master-departments', renamed, version=1).status_code, 200)
+        machine.refresh_from_db()
+        self.assertEqual(machine.data['departmentId'], 'bag')
+        self.assertEqual(machine.data['department'], 'Bag Making')
+        self.assertEqual(self.save('master-departments', [departments[1]], version=2).status_code, 400)
+        self.assertEqual(self.save('master-departments', [renamed[0]], version=2).status_code, 200)
+        self.assertEqual(len(SharedEntry.objects.get(pk='master-departments').content), 1)
+
+    def test_department_names_are_unique_and_admin_only(self):
+        self.assertEqual(self.save('master-departments', [{'id': 'a', 'name': 'Printing'}, {'id': 'b', 'name': 'printing'}]).status_code, 400)
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('master-departments', [{'id': 'a', 'name': 'Printing'}]).status_code, 403)
 
     def test_inactive_account_and_unknown_scope_fail_closed(self):
         self.assertEqual(self.save(key='unknown-ledger').status_code, 403)

@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from accounts.models import Role
 from inventory.models import RawMaterial, RawMovement
-from .models import WorkflowOrder, WorkflowJob, FinishedStockItem
+from .models import WorkflowOrder, WorkflowJob, FinishedStockItem, SharedEntry
 
 
 class ProductionWorkflowTests(TestCase):
@@ -16,6 +16,7 @@ class ProductionWorkflowTests(TestCase):
         self.users = {role: get_user_model().objects.create_user(role, password='Workflow-test-123!', role=role,
                      assigned_role=Role.objects.get(code=role)) for role in ('receptionist', 'production_manager', 'store_keeper')}
         self.client = APIClient(); self.client.force_authenticate(self.users['receptionist'])
+        SharedEntry.objects.create(key='master-departments', content=[{'id': 'printing', 'name': 'Printing'}], updated_by=self.users['receptionist'])
         self.raw = RawMaterial.objects.create(id='workflow-test-raw', name='Workflow raw grade', unit='kg', category='virgin', family='Test', opening_stock=1000, opening_date=timezone.localdate())
         stage = lambda name: {'name': name, 'department': name, 'inputUnit': 'kg', 'outputUnit': 'ctn', 'wasteUnit': 'kg', 'required': True}
         self.model = {'id': str(uuid4()), 'name': 'Product-specific route', 'revision': 0, 'defaultUnit': 'ctn',

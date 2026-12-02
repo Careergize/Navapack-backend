@@ -241,6 +241,27 @@ class Processes(APIView):
         return Response({**stage, 'id': str(row.pk)}, status=201)
 
 
+class ProcessDetail(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @transaction.atomic
+    def patch(self, request, process_id):
+        allowed(request.user, 'change_productionprocess')
+        from django.shortcuts import get_object_or_404
+        row = get_object_or_404(ProductionProcess.objects.select_for_update(), pk=process_id)
+        # Existing machine links retain the process ID; production snapshots stay unchanged.
+        original = {**row.data, **request.data, 'id': str(row.pk)}
+        stage = route([original])[0]
+        for key in ('processId', 'machineId', 'machine'):
+            stage.pop(key, None)
+        if ProductionProcess.objects.filter(name__iexact=stage['name']).exclude(pk=row.pk).exists():
+            fail('A process with this name already exists.')
+        row.name = stage['name']
+        row.data = stage
+        row.save(update_fields=['name', 'data', 'updated_at'])
+        return Response({**stage, 'id': str(row.pk)})
+
+
 class Models(APIView):
     permission_classes = [permissions.IsAuthenticated]
 

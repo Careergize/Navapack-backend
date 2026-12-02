@@ -3,7 +3,7 @@ from django.utils import timezone
 from rest_framework import serializers, permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from .machine_models import MachineProductionEntry
+from .machine_models import MachineProductionEntry, DailyRollSequence
 from erp.models import ProductionMachine, ProductionProcess
 from erp.production_workflow import allowed
 from erp.machine_departments import saved_departments, department_for_machine, validate_machine_department
@@ -29,7 +29,10 @@ class MachineEntrySerializer(serializers.ModelSerializer):
     class Meta:
         model = MachineProductionEntry
         exclude = ['created_by']
-        read_only_fields = ['created_at']
+        read_only_fields = ['created_at', 'roll_number', 'roll_sequence']
+        # Date defaults during validation; roll sequence uniqueness is enforced by
+        # the allocator and database, not by DRF's required-together validator.
+        validators = []
 
     def get_elapsed_minutes(self, obj):
         if obj.start_time is None or obj.end_time is None:
@@ -90,10 +93,14 @@ class MachineProductionEntries(APIView):
     def get(self, request):
         require(request.user, 'view_machineproductionentry')
         entries = MachineProductionEntry.objects.all()
+        dates = {}
         for key in ('date_from', 'date_to'):
             if request.query_params.get(key):
                 value = serializers.DateField().run_validation(request.query_params[key])
+                dates[key] = value
                 entries = entries.filter(**{'date__gte' if key == 'date_from' else 'date__lte': value})
+        if dates.get('date_from') and dates.get('date_to') and dates['date_from'] > dates['date_to']:
+            raise serializers.ValidationError({'date_to': 'End date must be on or after the start date.'})
         if request.query_params.get('machine'):
             entries = entries.filter(machine__icontains=request.query_params['machine'])
         if request.query_params.get('machine_record'):
@@ -108,12 +115,31 @@ class MachineProductionEntries(APIView):
         serializer.is_valid(raise_exception=True)
         from django.db import transaction
         with transaction.atomic():
-            entry, created = MachineProductionEntry.objects.get_or_create(
-                pk=serializer.validated_data['id'],
-                defaults={**serializer.validated_data, 'created_by': request.user})
-            if not created and any(getattr(entry, key) != value for key, value in serializer.validated_data.items()):
-                return Response({'detail': 'Request ID already belongs to a different production record.'}, status=409)
-        return Response(MachineEntrySerializer(entry).data, status=201 if created else 200)
+            production_date = serializer.validated_data['date']
+            # A persistent counter serializes concurrent saves, including a day's first roll.
+            DailyRollSequence.objects.get_or_create(date=production_date)
+            counter = DailyRollSequence.objects.select_for_update().get(date=production_date)
+            previous = MachineProductionEntry.objects.filter(pk=serializer.validated_data['id']).first()
+            if previous:
+                if any(getattr(previous, key) != value for key, value in serializer.validated_data.items()):
+                    return Response({'detail': 'Request ID already belongs to a different production record.'}, status=409)
+                return Response(MachineEntrySerializer(previous).data)
+            while True:
+                counter.last_number += 1
+                roll_number = f'ROLL-{production_date:%Y%m%d}-{counter.last_number:04d}'
+                if not MachineProductionEntry.objects.filter(roll_number=roll_number).exists():
+                    break
+            counter.save(update_fields=['last_number'])
+            entry, created = MachineProductionEntry.objects.get_or_create(pk=serializer.validated_data['id'], defaults={
+                **serializer.validated_data, 'created_by': request.user,
+                'roll_number': roll_number, 'roll_sequence': counter.last_number})
+            if not created:
+                # Another request date may have used the same UUID while this counter was locked.
+                transaction.set_rollback(True)
+                if any(getattr(entry, key) != value for key, value in serializer.validated_data.items()):
+                    return Response({'detail': 'Request ID already belongs to a different production record.'}, status=409)
+                return Response(MachineEntrySerializer(entry).data)
+        return Response(MachineEntrySerializer(entry).data, status=201)
 
 
 class InventoryMachineSerializer(serializers.Serializer):
@@ -159,7 +185,9 @@ class InventoryMachines(APIView):
         return Response({'machines': [machine_data(row, departments) for row in ProductionMachine.objects.all()],
                          'processes': [{**row.data, 'id': str(row.pk), 'name': row.name} for row in ProductionProcess.objects.all()],
                          'canAdd': request.user.has_perm('erp.add_productionmachine'),
-                         'canEdit': request.user.has_perm('erp.change_productionmachine')})
+                         'canEdit': request.user.has_perm('erp.change_productionmachine'),
+                         'canAddProcess': request.user.has_perm('erp.add_productionprocess'),
+                         'canEditProcess': request.user.has_perm('erp.change_productionprocess')})
 
     def post(self, request):
         allowed(request.user, 'add_productionmachine')

@@ -18,8 +18,8 @@ Migration 0015 adds a protected machine foreign key to production entries;
 and machine create/edit access to admin, store keeper, production manager and
 receptionist. Apply these migrations on EC2 before restarting the application.
 
-New production entries require `machine_record` from the shared master and
-use its saved name as a historical snapshot. The active-machine dropdown loads
+Production entries may select `machine_record` from the shared master and
+use its saved name and department as historical snapshots. The active-machine dropdown loads
 on entering the production screen and on Filter / Reload; selecting a machine
 fills the first supported process and offers its other processes. The server
 rejects unknown/inactive machines and unsupported processes. Old entries keep
@@ -39,9 +39,13 @@ Entries are append-only and record their creator and creation timestamp.
 UUID request IDs prevent repeated saves of the same entry; conflicting reuse
 returns 409. The UI retains the ID after a failed request until the form changes.
 Date range and machine filters apply to the register and its displayed totals.
+The machine filter is a saved-machine dropdown (including inactive equipment)
+and sends `machine_record` to filter by exact ID, independent of historical
+machine names. Date boundaries are inclusive; inverted ranges are rejected.
+Clear filters reloads all records, including entries without a machine.
 
 Running minutes = elapsed minutes minus idle minutes. Overnight is explicit;
-elapsed time must be positive and no more than 24 hours. Output weight is the
+when both times are supplied, elapsed time must be positive and no more than 24 hours. Output weight is the
 sum of individual decimal measurements. Waste percentage = waste / (output +
 waste) * 100. Roll input is recorded independently: a partially consumed roll
 or work in progress can span shifts, so input/output equality is not enforced.
@@ -53,9 +57,56 @@ fallback. Production records do not automatically issue raw stock, receive
 finished goods, or transfer waste to recycling; these require the existing stock
 workflows and confirmed material/product identities.
 
-Shift is selected as Day or Night in the production form and validated by the
+Optional shift is selected as Day or Night in the production form and validated by the
 API. The overnight checkbox independently records whether the end time falls
 on the next day; historical shift text remains readable.
 
 Validation: `python manage.py test inventory.test_machine_production
 --settings=navapackbackend.local_settings --noinput`.
+
+## Optional daily fields and department links
+
+Only Waste (kg) is required for a daily entry; zero is valid. All other business
+fields are optional. Omitted dates default to today. Migration 0017 allows missing
+measurements to stay unknown; output, running time and waste percentage return
+null when their inputs are unavailable. Supplied values still receive validation.
+Machine dropdown loading failures do not prevent waste-only saves.
+
+Every newly registered machine belongs to one existing Masters department by
+stable `departmentId`, stored in the existing machine data. The API resolves the
+canonical department name and rejects unknown departments; legacy callers may
+supply an unambiguous existing department name. Inventory and Configuration use
+the same master list. Migration 0018 links existing machines only when their
+saved department names match one master department unambiguously. Unmatched
+machines can be linked by editing them.
+
+Administrators can add, edit and delete departments in Masters → Departments.
+Department names must be unique without regard to case. A department linked to
+any machine, including inactive equipment, cannot be deleted; reassign the
+machines first. Renaming a department retains its ID and updates machine labels.
+Machine registration, reassignment and master edits lock the shared department
+record to serialize these operations on databases supporting row locks.
+
+Selecting a machine in a daily entry displays its department automatically.
+The backend writes department name/ID snapshots from the selected machine,
+ignoring client-supplied department overrides. Historical production records and
+idempotent retries retain their original snapshots after reassignment or rename.
+No department is required for a waste-only entry without a machine. Older
+production records keep unknown departments instead of inferring past assignments.
+
+Apply migrations 0017 and 0018 before restarting the application on EC2.
+
+## Automatic roll numbers
+
+New entries receive `ROLL-YYYYMMDD-NNNN` on confirmed save, using their production
+date (today when omitted). The sequence is shared across machines and resets for
+each date; backdated entries use that date's counter. Roll number is read-only in
+the API and form. The form previews the date prefix with `####` because the final
+sequence is allocated on save, and the save confirmation displays the actual number.
+
+Migration 0019 adds a persistent daily counter and a unique date/sequence
+constraint. Allocation runs in the entry transaction under a row lock; failed
+validation does not allocate a number and repeated request IDs keep their saved
+roll number. Existing manual roll numbers are preserved, including blank values;
+the allocator skips historical values that match an upcoming generated number.
+Apply migration 0019 before restarting the backend on EC2.
