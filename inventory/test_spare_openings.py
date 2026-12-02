@@ -121,7 +121,7 @@ class SpareOpeningTests(TestCase):
         user=get_user_model().objects.create_superuser(username='unconfirmed-superuser',password=None)
         self.assertFalse(can_request(user));self.assertFalse(can_review(user))
         caps=self.auth_client(user).get('/api/erp/spares/capabilities/').data
-        self.assertFalse(caps['can_request_opening']);self.assertFalse(caps['can_review_opening']);self.assertFalse(caps['can_open'])
+        self.assertFalse(caps['can_request_opening']);self.assertFalse(caps['can_review_opening']);self.assertTrue(caps['can_open'])
         response,_=self.propose(actor=user);self.assertEqual(response.status_code,403)
         admin=get_user_model().objects.create_user(username='role-only-admin',role='admin');self.grant(admin,'view_spareitem')
         response,_=self.propose(actor=admin);self.assertEqual(response.status_code,403)
@@ -133,13 +133,43 @@ class SpareOpeningTests(TestCase):
         group.permissions.add(permission);self.assertTrue(can_request(user));group.permissions.remove(permission);self.assertFalse(can_request(user))
         role=Role.objects.get(code='production_manager');role.permissions.add(Permission.objects.get(codename='review_spareopening'))
         user.assigned_role=role;user.save();self.assertTrue(can_review(user));role.permissions.clear();self.assertFalse(can_review(user))
-    def test_direct_opening_is_denied_even_with_forged_approval_fields(self):
-        self.requester.is_superuser=True;self.requester.save()
+    def test_direct_opening_is_denied_for_non_admin_even_with_forged_approval_fields(self):
         for extra in [{},{'approved':True,'approved_by':self.reviewer.pk,'opening_request_id':str(uuid4())}]:
             response,_=self.ordinary(is_opening=True,quantity='0',**extra);self.assertEqual(response.status_code,403,response.data)
         with self.assertRaises(Exception) as denied:
             post_movement(self.item.pk,{'request_id':str(uuid4()),'is_opening':True,'movement_type':'IN','quantity':'1','unit':'Each'},self.requester)
         self.assertEqual(getattr(denied.exception,'status_code',None),403);self.assertEqual(SpareStockMovement.objects.count(),0)
+    def test_admin_can_initialize_and_post_without_explicit_permissions(self):
+        from accounts.models import Role
+        role = Role.objects.get(code='admin'); role.permissions.clear()
+        admin = get_user_model().objects.create_user(username='direct-admin', role='admin', assigned_role=role)
+        client = self.auth_client(admin)
+        caps = client.get('/api/erp/spares/capabilities/').data
+        self.assertTrue(caps['can_create']); self.assertTrue(caps['can_post']); self.assertTrue(caps['can_open'])
+        self.assertFalse(caps['can_view_openings'])
+        body = {'quantity': '5', 'quantity_date': '2026-11-01'}
+        response = client.patch(f'/api/erp/spares/{self.item.pk}/', body, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(balance(self.item)['current_stock'], 5)
+        self.assertEqual(client.patch(f'/api/erp/spares/{self.item.pk}/', body, format='json').status_code, 200)
+        self.assertEqual(self.item.movements.count(), 1)
+        response = client.post(f'/api/erp/spares/{self.item.pk}/movements/', {'request_id': str(uuid4()), 'movement_type': 'OUT', 'quantity': '2', 'unit': 'Each', 'date': '2026-11-02'}, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(balance(self.item)['current_stock'], 3)
+        self.assertEqual(client.get('/api/erp/spares/monthly-ledger/', {'month': '2026-11'}).status_code, 200)
+
+    def test_admin_direct_opening_supersedes_pending_request(self):
+        from accounts.models import Role
+        admin = get_user_model().objects.create_user(username='pending-admin', role='admin', assigned_role=Role.objects.get(code='admin'))
+        proposal, _ = self.propose()
+        response = self.auth_client(admin).patch(f'/api/erp/spares/{self.item.pk}/', {'quantity': '7'}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(balance(self.item)['current_stock'], 7)
+        request = SpareOpeningRequest.objects.get(pk=proposal.data['id'])
+        self.assertEqual(request.status, 'REJECTED')
+        self.assertTrue(request.decision.admin_override)
+        self.assertIn('Superseded', request.decision.remarks)
+
     def test_master_creation_cannot_bypass_opening_approval(self):
         user=get_user_model().objects.create_superuser(username='master-superuser',password=None)
         for quantity in ['0','5']:

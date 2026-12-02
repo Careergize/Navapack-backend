@@ -110,6 +110,20 @@ def movement_request_id(proposal):
     return uuid5(NAMESPACE_URL,f'navapack-spare-opening:{proposal.pk}')
 
 
+def supersede_pending_openings(item, actor, movement):
+    from .spare_access import is_spare_admin
+    if not is_spare_admin(actor):
+        raise PermissionDenied('Admin access is required.')
+    for proposal in item.opening_requests.filter(status='PENDING'):
+        reason = f'Superseded by direct Admin opening {movement.transaction_reference}.'
+        SpareOpeningDecision.objects.create(command_id=uuid5(NAMESPACE_URL, f'admin-opening-supersedes:{proposal.pk}'),
+            request=proposal, requester_id=proposal.requested_by_id, reviewer=actor,
+            outcome='REJECTED', remarks=reason, payload_digest=digest({'request': str(proposal.pk), 'movement': str(movement.pk)}), admin_override=True)
+        proposal.status='REJECTED'; proposal.save(update_fields=['status'])
+        audit(item, actor, 'Opening Request Superseded by Admin', {'request_id': str(proposal.pk), 'status': 'PENDING'},
+            {'status': 'REJECTED', 'movement_id': str(movement.pk)}, movement.transaction_reference, proposal.department, reason)
+
+
 def validate_opening_authority(item,values,actor,authority):
     if not isinstance(authority,_OpeningAuthority) or authority.seal is not _AUTHORITY_SEAL or authority.reviewer_id!=actor.pk:
         raise PermissionDenied({'code':'spare_opening_approval_required','detail':'Direct spare openings are prohibited. Submit a request for independent approval.'})

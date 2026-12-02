@@ -66,11 +66,19 @@ class SpareOpeningDecision(ImmutableEvidence):
     remarks = models.TextField()
     payload_digest = models.CharField(max_length=64, editable=False)
     decided_at = models.DateTimeField(auto_now_add=True)
+    admin_override = models.BooleanField(default=False)
+
+    def save(self, *args, **kwargs):
+        if self.admin_override:
+            from .spare_access import is_spare_admin
+            if not is_spare_admin(self.reviewer):
+                raise ValidationError('Only Admin can supersede an opening request.')
+        return super().save(*args, **kwargs)
 
     class Meta:
         default_permissions = ()
         constraints = [
-            models.CheckConstraint(condition=~models.Q(requester=models.F('reviewer')), name='spare_open_independent_review'),
+            models.CheckConstraint(condition=~models.Q(requester=models.F('reviewer')) | models.Q(admin_override=True), name='spare_open_independent_review'),
             models.CheckConstraint(condition=models.Q(outcome='APPROVED',movement__isnull=False)|models.Q(outcome='REJECTED',movement__isnull=True), name='spare_open_decision_movement'),
             models.CheckConstraint(condition=~models.Q(remarks__regex=r'^\s*$'), name='spare_open_decision_reason'),
         ]

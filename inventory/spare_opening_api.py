@@ -78,6 +78,9 @@ class SpareOpeningViewMixin:
         response.data.update({'spares_opening_version':1,'schema_ready':ready,'opening_schema_ready':opening_ready,'diagnostic_code':code if not ready else opening_code,'can_open':False,
                               'can_request_opening':opening_ready and can_request(request.user),'can_review_opening':opening_ready and can_review(request.user),
                               'can_view_openings':opening_ready and (can_request(request.user) or can_read_all(request.user)),'opening_policy':'independent_review_no_self_approval'})
+        from .spare_access import is_spare_admin
+        if is_spare_admin(request.user):
+            response.data.update({'can_open': ready, 'can_view_openings': False, 'opening_policy': 'admin_direct'})
         if not ready:
             response.data.update({'can_post':False,'can_create':False,'can_edit':False,'posting_notice':'Spares posting unavailable: required catalogue/approval migrations or storage are unavailable.'})
         return response

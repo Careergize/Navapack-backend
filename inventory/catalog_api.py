@@ -6,6 +6,7 @@ from rest_framework.exceptions import PermissionDenied
 from .spare_opening_api import SpareOpeningViewMixin
 from .catalog_models import SpareItem, Consumable, SpareStockMovement, ConsumableStockMovement
 from .catalogue_service import balance, CATEGORIES, LEGACY_OFFICE, DEPARTMENTS, save_item, post_movement, kind
+from .spare_access import is_spare_admin
 
 COMMON_FIELDS = ['id','code','name','description','unit','is_active','supplier','department','storage_location','expense_classification','unit_cost','created_by','updated_by','created_at','updated_at','stock','last_purchase_date','creation_request_id','opening_stock']
 READ_ONLY = ['id','created_by','updated_by','created_at','updated_at','stock','last_purchase_date']
@@ -42,8 +43,13 @@ class SpareSerializer(ItemSerializer):
     opening_state=serializers.SerializerMethodField()
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        admin = is_spare_admin(self.context['request'].user)
         if self.instance is not None and 'quantity' in attrs:
-            raise serializers.ValidationError({'quantity': 'Use stock movements or the opening-request workflow to change an existing spare quantity.'})
+            from uuid import uuid5, NAMESPACE_URL
+            replay = self.instance.movements.filter(request_id=uuid5(NAMESPACE_URL, f'navapack-spare-admin-opening:{self.instance.pk}'),
+                is_opening=True, quantity=attrs['quantity'], recorded_by=self.context['request'].user).exists()
+            if not admin or (self.instance.movements.exists() and not replay):
+                raise serializers.ValidationError({'quantity': 'Use Stock IN / OUT to change an initialized quantity.'})
         if 'quantity_date' in attrs:
             from django.utils import timezone
             if 'quantity' not in attrs or attrs['quantity_date'] > timezone.localdate():
@@ -97,6 +103,8 @@ class CatalogPermission(permissions.BasePermission):
     def has_permission(self,request,view):
         if not request.user.is_authenticated or not request.user.is_active:return False
         model=view.queryset.model._meta.model_name
+        if model == 'spareitem' and is_spare_admin(request.user):
+            return True
         verb={'create':'add','update':'change','partial_update':'change'}.get(view.action,'view')
         return request.user.has_perm(f'inventory.{verb}_{model}')
 
@@ -108,6 +116,8 @@ class RegisterViewSet(viewsets.ModelViewSet):
     def movement_serializer(self):
         return ConsumableMovementSerializer if self.queryset.model==Consumable else MovementSerializer
     def movement_permission(self,verb):
+        if self.queryset.model == SpareItem and is_spare_admin(self.request.user):
+            return True
         return self.request.user.has_perm(f'inventory.{verb}_{self.movement_model()._meta.model_name}')
     def require_history(self):
         if not self.movement_permission('view'):raise PermissionDenied('Movement history permission required.')
@@ -147,6 +157,8 @@ class RegisterViewSet(viewsets.ModelViewSet):
     def capabilities(self,request):
         model=self.queryset.model._meta.model_name
         can_post=self.movement_permission('add') and request.user.has_perm(f'inventory.view_{model}')
+        if model == 'spareitem' and is_spare_admin(request.user):
+            return Response({'can_create': True, 'can_edit': True, 'can_post': True, 'can_open': True, 'can_view_movements': True, 'catalogue_version': 1, 'posting_notice': ''})
         return Response({'can_create':request.user.has_perm(f'inventory.add_{model}'),'can_edit':request.user.has_perm(f'inventory.change_{model}'),
                          'can_post':can_post,'can_open':can_post,'can_view_movements':self.movement_permission('view'),'catalogue_version':1,
                          'posting_notice':'' if can_post else 'Stock posting unavailable: item-view and movement-add permissions are required.'})
@@ -216,14 +228,14 @@ class SpareViewSet(SpareOpeningViewMixin,RegisterViewSet):
         from django.utils import timezone
         from .spare_monthly import monthly_ledger, export_ledger
         report = monthly_ledger(self.get_queryset().prefetch_related('unit_prices'), request.query_params.get('month', timezone.localdate().strftime('%Y-%m')))
-        report['can_set_price'] = request.user.has_perm('inventory.change_spareitem')
+        report['can_set_price'] = is_spare_admin(request.user) or request.user.has_perm('inventory.change_spareitem')
         if request.query_params.get('download') == 'xlsx':
             return export_ledger(report)
         return Response(report)
 
     @action(detail=True, methods=['post'], url_path='unit-prices')
     def unit_prices(self, request, pk=None):
-        if not request.user.has_perm('inventory.change_spareitem'):
+        if not is_spare_admin(request.user) and not request.user.has_perm('inventory.change_spareitem'):
             raise PermissionDenied('Spare-edit permission is required to record unit prices.')
         from .spare_monthly import record_price
         price, created = record_price(self.get_object(), request.data, request.user)

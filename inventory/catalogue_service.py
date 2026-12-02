@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 from .catalog_models import CatalogueSequence, ConsumableCodeReservation, Consumable, SpareItem, UNITS
+from .spare_access import is_spare_admin
 
 CATEGORIES = {
     'Factory & Production Consumables': {'Lubricants and oils':'LUB', 'Machine cleaning materials':'MCL', 'Printing consumables':'PRT', 'Electrical consumables':'ELE', 'Packaging consumables':'PKG', 'Tools and workshop supplies':'TLS', 'Quality control supplies':'QCS', 'Factory safety supplies':'SAF'},
@@ -145,7 +146,9 @@ def post_movement(item_id, data, actor, item_model=SpareItem, *, _opening_author
             choices = list(dict.fromkeys([*choices, data.get('department', '')]))
     s = MovementInput(data=data, department_choices=choices); s.is_valid(raise_exception=True); v = s.validated_data
     if item_model == SpareItem and v['is_opening']:
-        if _creation_authority is _NEW_SPARE_OPENING:
+        if is_spare_admin(actor):
+            pass
+        elif _creation_authority is _NEW_SPARE_OPENING:
             if item.created_by_id != actor.pk or not actor.has_perm('inventory.add_spareitem'):
                 from rest_framework.exceptions import PermissionDenied
                 raise PermissionDenied('Spare creation permission is required for its initial quantity.')
@@ -197,6 +200,9 @@ def post_movement(item_id, data, actor, item_model=SpareItem, *, _opening_author
     reference = allocate(prefix)
     previous_cost = item.unit_cost
     movement = movement_model.objects.create(item=item, recorded_by=actor, **{**v,'date':date}, transaction_reference=reference, payload_hash=payload_hash)
+    if item_model == SpareItem and v['is_opening'] and is_spare_admin(actor):
+        from .spare_openings import supersede_pending_openings
+        supersede_pending_openings(item, actor, movement)
     if v['movement_type']=='IN' and v['unit_cost'] is not None:
         newer = item.movements.filter(movement_type='IN', unit_cost__isnull=False, date__gt=date).exists()
         if not newer:
@@ -236,6 +242,18 @@ def save_item(serializer, actor):
         for key,value in values.items():
             if key != 'creation_request_id': setattr(item,key,value)
         item.updated_by=actor; item.save()
+        if model == SpareItem and quantity is not None:
+            if not is_spare_admin(actor):
+                from rest_framework.exceptions import PermissionDenied
+                raise PermissionDenied('Admin access is required to initialize an existing spare.')
+            opening_request_id = uuid5(NAMESPACE_URL, f'navapack-spare-admin-opening:{item.pk}')
+            previous_opening = item.movements.filter(request_id=opening_request_id).first()
+            opening_date = quantity_date or (previous_opening.date if previous_opening else timezone.localdate())
+            post_movement(item.pk, {'request_id': str(opening_request_id),
+                'movement_type': 'IN', 'is_opening': True, 'quantity': str(quantity), 'unit': item.unit,
+                'date': opening_date.isoformat(), 'department': item.department,
+                'reference': item.code, 'unit_cost': None if item.unit_cost is None else str(item.unit_cost),
+                'remarks': 'Opening quantity set directly by Admin.'}, actor)
         if model == SpareItem and 'unit_cost' in values and values['unit_cost'] is not None and before.get('unit_cost') != str(values['unit_cost']):
             from .catalog_models import SpareUnitPrice
             SpareUnitPrice.objects.create(item=item, request_id=uuid4(), date=timezone.localdate(), price=values['unit_cost'], created_by=actor)
