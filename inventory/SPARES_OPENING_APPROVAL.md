@@ -41,3 +41,7 @@ create permission. The inline form saves the new master and its dated initial
 quantity in the existing atomic creation operation; retry IDs avoid duplicate
 items or stock. Initial price, supplier, department and storage location are
 preserved. Selecting an existing result loads its latest unit/available stock.
+
+Stock OUT uses the same name/code search textbox. Its `available_only=true`
+filter removes unknown/zero stock before pagination, so issuing is not limited
+to spares visible on the current catalogue page. Creation stays in Stock IN.

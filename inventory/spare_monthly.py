@@ -125,6 +125,8 @@ def export_ledger(report):
                     cell.data_type = 's'  # Treat client names/remarks as text, never Excel formulas.
                 if cell.row > header and cell.column in numeric:
                     cell.number_format = '#,##0.00####'
+                if cell.row > header and ((ws == sheet and cell.column in [10, 12]) or (ws == detail and cell.column == 7)):
+                    cell.number_format = '#,##0.00'
                 if cell.row > header and cell.column in dates:
                     cell.number_format = 'dd-mmm-yyyy'
         for cell in ws[header]:
@@ -136,6 +138,7 @@ def export_ledger(report):
         ws.page_setup.orientation = 'landscape'
         ws.page_setup.fitToWidth = 1
         ws.page_setup.fitToHeight = 0
+    sheet['B4'].number_format = '#,##0.00'
     data = BytesIO()
     workbook.save(data)
     response = HttpResponse(data.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

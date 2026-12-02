@@ -72,6 +72,9 @@ class SpareMonthlyTests(TestCase):
         self.assertEqual(sheet['B6'].data_type, 's')
         self.assertEqual(sheet['I6'].value, 90)
         self.assertEqual(sheet['L6'].value, 450)
+        self.assertEqual(sheet['L6'].number_format, '#,##0.00')
+        self.assertEqual(sheet['J6'].number_format, '#,##0.00')
+        self.assertEqual(sheet['B4'].number_format, '#,##0.00')
         self.assertEqual(sheet['E6'].value.date(), date(2026, 11, 1))
         self.assertEqual(len(list(workbook['Dated transactions'].iter_rows(min_row=4))), 3)
 
@@ -92,3 +95,13 @@ class SpareMonthlyTests(TestCase):
         self.assertEqual(item.movements.get(is_opening=True).storage_location, 'Shelf A')
         self.assertFalse(item.opening_requests.exists())
         self.assertEqual(item.unit_prices.get().date, date(2026, 11, 15))
+
+    def test_stock_out_search_filters_available_stock_before_pagination(self):
+        for index in range(30):
+            SpareItem.objects.create(code=f'EMPTY-{index}', name=f'A spare without stock {index}', category='LOCAL', unit='Each', created_by=self.user)
+        response = self.client.get('/api/erp/spares/', {'available_only': 'true', 'is_active': 'true'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['id'], str(self.item.pk))
+        response = self.client.get('/api/erp/spares/', {'available_only': 'true', 'search': 'MONTH-SP-01'})
+        self.assertEqual(response.data['count'], 1)

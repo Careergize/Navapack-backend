@@ -38,3 +38,7 @@ Deploy migration 0021, restart the backend and rebuild/deploy the frontend. Exce
 generation uses the backend's existing openpyxl dependency. No live deployment was
 performed. Tests cover November/December carry-forward, backdated movements,
 historical/zero rates, permissions, quantity dates and Excel values/types.
+
+Money outputs use three-digit comma grouping and two decimal places, such as
+10,000.00, in the UI and Excel. The UI formats decimal strings without floating
+point conversion; quantities and stored unit-price precision are unchanged.

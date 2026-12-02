@@ -143,6 +143,9 @@ class RegisterViewSet(viewsets.ModelViewSet):
         if p.get('low_stock')=='true':
             ids=[i.pk for i in qs if (b:=balance(i))['current_stock'] is not None and (b['current_stock']<=i.minimum_stock if qs.model==Consumable else b['current_stock']<i.minimum_stock)]
             qs=qs.filter(pk__in=ids)
+        if qs.model == SpareItem and p.get('available_only') == 'true':
+            ids = [item.pk for item in qs if (current := balance(item)['current_stock']) is not None and current > 0]
+            qs = qs.filter(pk__in=ids)
         ordering=p.get('ordering','name')
         if ordering in ['stock','-stock']:
             rows=[(item,balance(item)['current_stock']) for item in qs]
