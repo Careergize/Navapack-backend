@@ -289,6 +289,7 @@ def save_item(serializer, actor):
             'department': item.department, 'reference': item.code,
             'remarks': 'Opening quantity entered when adding the spare.',
             'unit_cost': None if item.unit_cost is None else str(item.unit_cost),
+            'supplier': item.supplier, 'storage_location': item.storage_location,
         }, actor, _creation_authority=_NEW_SPARE_OPENING)
     if opening is not None:
         movement_model_name = 'consumablestockmovement' if model == Consumable else 'sparestockmovement'

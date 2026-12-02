@@ -34,3 +34,10 @@ recorded timestamp are retained. Monthly balances and Excel use dated stock fact
 
 Deploy the frontend/backend and run `python manage.py migrate` before restarting
 for the Admin override marker (inventory 0022).
+
+Stock IN now uses a searchable Spare textbox, querying the active register by
+name/code across catalogue pages. No matches offers Add new spare to users with
+create permission. The inline form saves the new master and its dated initial
+quantity in the existing atomic creation operation; retry IDs avoid duplicate
+items or stock. Initial price, supplier, department and storage location are
+preserved. Selecting an existing result loads its latest unit/available stock.

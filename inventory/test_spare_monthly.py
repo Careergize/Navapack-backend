@@ -83,10 +83,12 @@ class SpareMonthlyTests(TestCase):
         self.assertEqual(self.client.get('/api/erp/spares/monthly-ledger/', {'month': '2026-11'}).status_code, 403)
 
     def test_quantity_date_is_saved_with_creation(self):
-        body = {'creation_request_id': str(uuid4()), 'code': 'MONTH-SP-02', 'name': 'Backdated spare', 'category': 'LOCAL', 'unit': 'Each', 'quantity': '5', 'quantity_date': '2026-11-15', 'unit_cost': '2'}
+        body = {'creation_request_id': str(uuid4()), 'code': 'MONTH-SP-02', 'name': 'Backdated spare', 'category': 'LOCAL', 'unit': 'Each', 'quantity': '5', 'quantity_date': '2026-11-15', 'unit_cost': '2', 'supplier': 'Bearing supplier', 'storage_location': 'Shelf A'}
         response = self.client.post('/api/erp/spares/', body, format='json')
         self.assertEqual(response.status_code, 201, response.data)
         item = SpareItem.objects.get(pk=response.data['id'])
         self.assertEqual(item.movements.get(is_opening=True).date, date(2026, 11, 15))
+        self.assertEqual(item.movements.get(is_opening=True).supplier, 'Bearing supplier')
+        self.assertEqual(item.movements.get(is_opening=True).storage_location, 'Shelf A')
         self.assertFalse(item.opening_requests.exists())
         self.assertEqual(item.unit_prices.get().date, date(2026, 11, 15))
