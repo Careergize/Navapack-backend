@@ -211,3 +211,23 @@ class MachineProductionTests(TestCase):
         client.force_authenticate(self.user)
         self.assertEqual(client.post('/api/erp/production-workflow/processes/', body, format='json').status_code, 403)
         self.assertEqual(client.patch(f'/api/erp/production-workflow/processes/{process_id}/', {'name': 'Forbidden'}, format='json').status_code, 403)
+
+    def test_supported_process_units_can_be_omitted_or_cleared(self):
+        from rest_framework.test import APIClient
+        from erp.production_workflow import route
+        from rest_framework.exceptions import ValidationError
+        client = APIClient()
+        manager = User.objects.create_user(username='optional-units', assigned_role=Role.objects.get(code='store_keeper'))
+        client.force_authenticate(manager)
+        response = client.post('/api/erp/production-workflow/processes/', {'name': 'Optional units', 'department': 'Bag Machine'}, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        process_id = response.data['id']
+        for key in ('inputUnit', 'outputUnit', 'wasteUnit'):
+            self.assertEqual(response.data[key], '')
+        self.assertEqual(client.patch(f'/api/erp/production-workflow/processes/{process_id}/', {'inputUnit': 'kg', 'outputUnit': 'pcs', 'wasteUnit': 'kg'}, format='json').status_code, 200)
+        response = client.patch(f'/api/erp/production-workflow/processes/{process_id}/', {'inputUnit': '', 'outputUnit': '', 'wasteUnit': ''}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        process = ProductionProcess.objects.get(pk=process_id)
+        self.assertEqual([process.data[key] for key in ('inputUnit', 'outputUnit', 'wasteUnit')], ['', '', ''])
+        with self.assertRaises(ValidationError):
+            route([process.data])

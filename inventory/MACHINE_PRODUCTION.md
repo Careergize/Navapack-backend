@@ -116,9 +116,9 @@ Apply migration 0019 before restarting the backend on EC2.
 Inventory → Machines includes an Add / edit supported processes dialog using the
 existing `erp.ProductionProcess` master. It saves through POST
 `/api/erp/production-workflow/processes/` and PATCH
-`/api/erp/production-workflow/processes/<id>/`. Process name, department and
-input/output/waste units use the existing routing requirements; instructions are
-optional. Newly added processes are selected in the current machine draft; save
+`/api/erp/production-workflow/processes/<id>/`. Process name and department are required. Input, output and waste units and
+instructions are optional in the process master. Blank units remain blank;
+production routing still validates units when configuring an actual workflow. Newly added processes are selected in the current machine draft; save
 the machine to persist its supported-process choices. Existing machine details
 are kept while the dialog is open.
 

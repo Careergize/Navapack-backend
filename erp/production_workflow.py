@@ -51,18 +51,22 @@ def event(user, action, department, description):
             'user': user.get_full_name() or user.username, 'department': department, 'description': description}
 
 
-def route(stages):
+def route(stages, require_units=True):
     if not isinstance(stages, list) or not stages or len(stages) > 50:
         fail('Configure between one and 50 model process steps.')
     result = []
     for index, original in enumerate(stages):
         if not isinstance(original, dict):
             fail('Each process step must contain its configured fields.')
-        if not all(str(original.get(key, '')).strip() for key in ('name', 'department', 'inputUnit', 'outputUnit', 'wasteUnit')):
-            fail('Complete process names, departments and units.')
+        required = ('name', 'department', 'inputUnit', 'outputUnit', 'wasteUnit') if require_units else ('name', 'department')
+        if not all(str(original.get(key, '')).strip() for key in required):
+            fail('Complete process names, departments and units.' if require_units else 'Complete the process name and department.')
         if len(str(original['name'])) > 150:
             fail('Process names cannot exceed 150 characters.')
         stage = {key: deepcopy(original[key]) for key in ('name', 'department', 'inputUnit', 'outputUnit', 'wasteUnit', 'machine', 'machineId', 'processId', 'instructions', 'qcTemplateIds') if key in original}
+        if not require_units:
+            for key in ('inputUnit', 'outputUnit', 'wasteUnit'):
+                stage[key] = serializers.CharField(allow_blank=True, max_length=30).run_validation(original.get(key, ''))
         if stage.get('processId'):
             serializers.PrimaryKeyRelatedField(queryset=ProductionProcess.objects.all()).run_validation(stage['processId'])
         if stage.get('machineId'):
@@ -232,7 +236,7 @@ class Processes(APIView):
 
     def post(self, request):
         allowed(request.user, 'add_productionprocess')
-        stage = route([request.data])[0]
+        stage = route([request.data], require_units=False)[0]
         for key in ('processId', 'machineId', 'machine'):
             stage.pop(key, None)
         if ProductionProcess.objects.filter(name__iexact=stage['name']).exists():
@@ -251,7 +255,7 @@ class ProcessDetail(APIView):
         row = get_object_or_404(ProductionProcess.objects.select_for_update(), pk=process_id)
         # Existing machine links retain the process ID; production snapshots stay unchanged.
         original = {**row.data, **request.data, 'id': str(row.pk)}
-        stage = route([original])[0]
+        stage = route([original], require_units=False)[0]
         for key in ('processId', 'machineId', 'machine'):
             stage.pop(key, None)
         if ProductionProcess.objects.filter(name__iexact=stage['name']).exclude(pk=row.pk).exists():
