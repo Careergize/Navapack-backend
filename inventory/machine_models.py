@@ -6,6 +6,7 @@ class MachineProductionEntry(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     date = models.DateField(db_index=True)
     machine = models.CharField(max_length=150)
+    machine_record = models.ForeignKey('erp.ProductionMachine', on_delete=models.PROTECT, null=True, related_name='production_entries')
     process = models.CharField(max_length=150)
     shift = models.CharField(max_length=50)
     start_time = models.TimeField()

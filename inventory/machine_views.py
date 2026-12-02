@@ -4,11 +4,15 @@ from rest_framework import serializers, permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from .machine_models import MachineProductionEntry
+from erp.models import ProductionMachine, ProductionProcess
+from erp.production_workflow import allowed
 from .views import require
 
 
 class MachineEntrySerializer(serializers.ModelSerializer):
     id = serializers.UUIDField()
+    machine = serializers.CharField(read_only=True)
+    machine_record = serializers.PrimaryKeyRelatedField(queryset=ProductionMachine.objects.all(), required=True, allow_null=False)
     remarks = serializers.CharField(max_length=5000, allow_blank=True, required=False)
     output_weights_kg = serializers.ListField(child=serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal('0.001')), max_length=500, allow_empty=False)
     elapsed_minutes = serializers.SerializerMethodField()
@@ -35,6 +39,16 @@ class MachineEntrySerializer(serializers.ModelSerializer):
         return str(round(obj.waste_kg / total * 100, 2)) if total else '0'
 
     def validate(self, attrs):
+        machine = attrs['machine_record']
+        if not machine.data.get('active', True) and not MachineProductionEntry.objects.filter(pk=attrs['id'], machine_record=machine).exists():
+            raise serializers.ValidationError({'machine_record': 'Select an active machine.'})
+        # Keep the historical label even if the machine is later renamed.
+        previous = MachineProductionEntry.objects.filter(pk=attrs['id']).first()
+        attrs['machine'] = previous.machine if previous and previous.machine_record_id == machine.pk else machine.name
+        if not previous and machine.data.get('processIds'):
+            names = ProductionProcess.objects.filter(pk__in=machine.data['processIds']).values_list('name', flat=True)
+            if attrs['process'] not in names:
+                raise serializers.ValidationError({'process': 'Select a supported process for this machine.'})
         if attrs['date'] > timezone.localdate():
             raise serializers.ValidationError({'date': 'Future production dates are not allowed.'})
         start, end = attrs['start_time'], attrs['end_time']
@@ -64,6 +78,9 @@ class MachineProductionEntries(APIView):
                 entries = entries.filter(**{'date__gte' if key == 'date_from' else 'date__lte': value})
         if request.query_params.get('machine'):
             entries = entries.filter(machine__icontains=request.query_params['machine'])
+        if request.query_params.get('machine_record'):
+            machine_id = serializers.IntegerField(min_value=1).run_validation(request.query_params['machine_record'])
+            entries = entries.filter(machine_record_id=machine_id)
         return Response({'entries': MachineEntrySerializer(entries, many=True).data,
                          'canPost': request.user.has_perm('inventory.add_machineproductionentry')})
 
@@ -79,3 +96,77 @@ class MachineProductionEntries(APIView):
             if not created and any(getattr(entry, key) != value for key, value in serializer.validated_data.items()):
                 return Response({'detail': 'Request ID already belongs to a different production record.'}, status=409)
         return Response(MachineEntrySerializer(entry).data, status=201 if created else 200)
+
+
+class InventoryMachineSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    department = serializers.CharField(max_length=150)
+    type = serializers.CharField(max_length=100, default='production')
+    processIds = serializers.ListField(child=serializers.CharField(max_length=30), allow_empty=False)
+    active = serializers.BooleanField(default=True)
+    manufacturer = serializers.CharField(max_length=150, allow_blank=True, required=False)
+    model_number = serializers.CharField(max_length=100, allow_blank=True, required=False)
+    serial_number = serializers.CharField(max_length=100, allow_blank=True, required=False)
+    location = serializers.CharField(max_length=150, allow_blank=True, required=False)
+    notes = serializers.CharField(max_length=5000, allow_blank=True, required=False)
+
+    def validate_processIds(self, values):
+        ids = [str(serializers.IntegerField(min_value=1).run_validation(v)) for v in values]
+        if ProductionProcess.objects.filter(pk__in=ids).count() != len(set(ids)):
+            raise serializers.ValidationError('Select saved production processes.')
+        return list(dict.fromkeys(ids))
+
+    def validate_name(self, value):
+        existing = ProductionMachine.objects.filter(name__iexact=value)
+        if self.context.get('machine'):
+            existing = existing.exclude(pk=self.context['machine'].pk)
+        if existing.exists():
+            raise serializers.ValidationError('A machine with this name / number already exists.')
+        return value
+
+
+def machine_data(row):
+    return {**row.data, 'id': str(row.pk), 'name': row.name, 'active': row.data.get('active', True)}
+
+
+class InventoryMachines(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        allowed(request.user, 'view_productionmachine')
+        return Response({'machines': [machine_data(row) for row in ProductionMachine.objects.all()],
+                         'processes': [{**row.data, 'id': str(row.pk), 'name': row.name} for row in ProductionProcess.objects.all()],
+                         'canAdd': request.user.has_perm('erp.add_productionmachine'),
+                         'canEdit': request.user.has_perm('erp.change_productionmachine')})
+
+    def post(self, request):
+        allowed(request.user, 'add_productionmachine')
+        serializer = InventoryMachineSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from django.db import transaction, IntegrityError
+        try:
+            with transaction.atomic():
+                machine = ProductionMachine.objects.create(name=serializer.validated_data['name'], data=serializer.validated_data)
+        except IntegrityError:
+            return Response({'detail': 'Machine name already exists. Reload the register.'}, status=409)
+        return Response(machine_data(machine), status=201)
+
+
+class InventoryMachineDetail(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, machine_id):
+        allowed(request.user, 'change_productionmachine')
+        from django.shortcuts import get_object_or_404
+        from django.db import transaction, IntegrityError
+        try:
+            with transaction.atomic():
+                machine = get_object_or_404(ProductionMachine.objects.select_for_update(), pk=machine_id)
+                serializer = InventoryMachineSerializer(data=request.data, partial=True, context={'machine': machine})
+                serializer.is_valid(raise_exception=True)
+                machine.data = {**machine.data, **serializer.validated_data}
+                machine.name = machine.data.get('name', machine.name)
+                machine.save(update_fields=['name', 'data', 'updated_at'])
+        except IntegrityError:
+            return Response({'detail': 'Machine name already exists. Reload the register.'}, status=409)
+        return Response(machine_data(machine))
