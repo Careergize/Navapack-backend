@@ -262,7 +262,7 @@ class ProductionWorkflowTests(TestCase):
             self.assertEqual(result.status_code, 400, result.data)
         self.assertFalse(WorkflowOrder.objects.exists())
         self.client.force_authenticate(self.users['store_keeper'])
-        self.assertEqual(self.client.post('/api/erp/production-workflow/machines/', {}, format='json').status_code, 403)
+        self.assertEqual(self.client.post('/api/erp/production-workflow/machines/', {}, format='json').status_code, 400)
 
     def action(self, job, action, role, **kwargs):
         self.client.force_authenticate(self.users[role])

@@ -185,3 +185,29 @@ class MachineProductionTests(TestCase):
         self.assertEqual(response.data['roll_number'], 'ROLL-20260101-0003')
         original = self.call()
         self.assertEqual(original.data['roll_number'], 'ROLL-20260101-0002')
+
+    def test_supported_process_create_edit_and_permissions(self):
+        from rest_framework.test import APIClient
+        client = APIClient()
+        manager = User.objects.create_user(username='process-manager', assigned_role=Role.objects.get(code='store_keeper'))
+        client.force_authenticate(manager)
+        body = {'name': 'Sealing', 'department': 'Bag Machine', 'inputUnit': 'kg', 'outputUnit': 'pcs', 'wasteUnit': 'kg'}
+        response = client.post('/api/erp/production-workflow/processes/', body, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        process_id = response.data['id']
+        self.machine.data['processIds'] = [process_id]
+        self.machine.save()
+        self.assertEqual(self.call(data={**self.payload, 'process': 'Sealing'}).status_code, 201)
+        response = client.patch(f'/api/erp/production-workflow/processes/{process_id}/', {'name': 'Heat sealing'}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['id'], process_id)
+        self.machine.refresh_from_db()
+        self.assertEqual(self.machine.data['processIds'], [process_id])
+        self.assertEqual(MachineProductionEntry.objects.get().process, 'Sealing')
+        self.assertEqual(self.call(data={**self.payload, 'id': str(uuid.uuid4()), 'process': 'Heat sealing'}).status_code, 201)
+        duplicate = client.post('/api/erp/production-workflow/processes/', {**body, 'name': 'Cutting'}, format='json')
+        self.assertEqual(duplicate.status_code, 201)
+        self.assertEqual(client.patch(f'/api/erp/production-workflow/processes/{process_id}/', {'name': 'cutting'}, format='json').status_code, 400)
+        client.force_authenticate(self.user)
+        self.assertEqual(client.post('/api/erp/production-workflow/processes/', body, format='json').status_code, 403)
+        self.assertEqual(client.patch(f'/api/erp/production-workflow/processes/{process_id}/', {'name': 'Forbidden'}, format='json').status_code, 403)
