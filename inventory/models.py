@@ -3,6 +3,7 @@ from django.db import models
 from django.utils import timezone
 from decimal import Decimal
 import uuid
+from .machine_models import MachineProductionEntry  # noqa: F401
 
 
 class RawMaterial(models.Model):
