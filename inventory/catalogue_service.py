@@ -25,6 +25,7 @@ CATEGORIES = {
 LEGACY_OFFICE = {'Pantry & Refreshments':'PAN', 'Housekeeping & Cleaning':'HSK', 'Office Stationery':'STA', 'Office Maintenance':'OMT', 'Employee Welfare':'WEL', 'General Administration':'ADM'}
 DEPARTMENTS = ['Office / Administration', 'Production', 'Maintenance', 'Quality Control', 'Stores', 'Other']
 PURPOSES = ['Office Consumption', 'Pantry / Staff Refreshments', 'Housekeeping', 'Machine Maintenance', 'Production Support', 'Quality Control', 'Employee Welfare', 'Other']
+_NEW_SPARE_OPENING = object()
 
 class CatalogueBusy(APIException):
     status_code = 503
@@ -132,7 +133,7 @@ class MovementInput(serializers.Serializer):
 
 
 @serialized
-def post_movement(item_id, data, actor, item_model=SpareItem, *, _opening_authority=None):
+def post_movement(item_id, data, actor, item_model=SpareItem, *, _opening_authority=None, _creation_authority=None):
     from .catalog_models import SpareStockMovement, ConsumableStockMovement
     movement_model = ConsumableStockMovement if item_model == Consumable else SpareStockMovement
     item = item_model.objects.get(pk=item_id)
@@ -144,8 +145,13 @@ def post_movement(item_id, data, actor, item_model=SpareItem, *, _opening_author
             choices = list(dict.fromkeys([*choices, data.get('department', '')]))
     s = MovementInput(data=data, department_choices=choices); s.is_valid(raise_exception=True); v = s.validated_data
     if item_model == SpareItem and v['is_opening']:
-        from .spare_openings import validate_opening_authority
-        validate_opening_authority(item, v, actor, _opening_authority)
+        if _creation_authority is _NEW_SPARE_OPENING:
+            if item.created_by_id != actor.pk or not actor.has_perm('inventory.add_spareitem'):
+                from rest_framework.exceptions import PermissionDenied
+                raise PermissionDenied('Spare creation permission is required for its initial quantity.')
+        else:
+            from .spare_openings import validate_opening_authority
+            validate_opening_authority(item, v, actor, _opening_authority)
     previous = movement_model.objects.filter(request_id=v['request_id']).first()
     payload_hash = digest(v)
     if previous:
@@ -258,13 +264,14 @@ def save_item(serializer, actor):
         from .catalog_models import SpareUnitPrice
         SpareUnitPrice.objects.create(item=item, request_id=uuid4(), date=quantity_date or timezone.localdate(), price=item.unit_cost, created_by=actor)
     if model == SpareItem and quantity is not None:
-        from .spare_openings import submit_opening
-        submit_opening(item.pk, {
-            'submission_id': str(uuid5(NAMESPACE_URL, f'navapack-spare-create-opening:{item.pk}')),
+        post_movement(item.pk, {
+            'request_id': str(uuid5(NAMESPACE_URL, f'navapack-spare-create-opening:{item.pk}')),
+            'movement_type': 'IN', 'is_opening': True,
             'quantity': str(quantity), 'unit': item.unit, 'date': (quantity_date or timezone.localdate()).isoformat(),
             'department': item.department, 'reference': item.code,
             'remarks': 'Opening quantity entered when adding the spare.',
-        }, actor)
+            'unit_cost': None if item.unit_cost is None else str(item.unit_cost),
+        }, actor, _creation_authority=_NEW_SPARE_OPENING)
     if opening is not None:
         movement_model_name = 'consumablestockmovement' if model == Consumable else 'sparestockmovement'
         if not actor.has_perm(f'inventory.add_{movement_model_name}') or not actor.has_perm(f'inventory.view_{model._meta.model_name}'):

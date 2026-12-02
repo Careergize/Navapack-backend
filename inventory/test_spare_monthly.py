@@ -87,5 +87,6 @@ class SpareMonthlyTests(TestCase):
         response = self.client.post('/api/erp/spares/', body, format='json')
         self.assertEqual(response.status_code, 201, response.data)
         item = SpareItem.objects.get(pk=response.data['id'])
-        self.assertEqual(item.opening_requests.get().date, date(2026, 11, 15))
+        self.assertEqual(item.movements.get(is_opening=True).date, date(2026, 11, 15))
+        self.assertFalse(item.opening_requests.exists())
         self.assertEqual(item.unit_prices.get().date, date(2026, 11, 15))

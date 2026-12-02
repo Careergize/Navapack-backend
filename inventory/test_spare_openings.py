@@ -52,34 +52,33 @@ class SpareOpeningTests(TestCase):
         with self.assertRaises(ModelValidationError):pending.save()
         with self.assertRaises(ModelValidationError):SpareOpeningRequest.objects.filter(pk=pending.pk).update(status='APPROVED')
 
-    def test_create_spare_quantity_submits_one_opening_and_approval_posts_stock(self):
+    def test_create_spare_quantity_posts_immediately_without_opening_permission(self):
+        self.requester.user_permissions.remove(*Permission.objects.filter(codename__in=['request_spareopening', 'review_spareopening', 'add_sparestockmovement']))
         body = {'creation_request_id': str(uuid4()), 'code': 'QTY-SP-01', 'name': 'Quantity bearing', 'category': 'LOCAL', 'unit': 'Each', 'quantity': '8.5'}
         client = self.auth_client(self.requester)
         response = client.post('/api/erp/spares/', body, format='json')
         self.assertEqual(response.status_code, 201, response.data)
         item = SpareItem.objects.get(pk=response.data['id'])
-        self.assertIsNone(balance(item)['current_stock'])
-        self.assertEqual(response.data['opening_state']['status'], 'PENDING')
-        self.assertEqual(Decimal(response.data['opening_state']['quantity']), Decimal('8.5'))
+        self.assertEqual(balance(item)['current_stock'], Decimal('8.5'))
+        self.assertEqual(response.data['opening_state']['status'], 'INITIALIZED')
+        self.assertFalse(item.opening_requests.exists())
         repeat = client.post('/api/erp/spares/', body, format='json')
         self.assertIn(repeat.status_code, [200, 201], repeat.data)
-        self.assertEqual(item.opening_requests.count(), 1)
+        self.assertEqual(item.movements.count(), 1)
         self.assertEqual(client.post('/api/erp/spares/', {**body, 'quantity': '9'}, format='json').status_code, 400)
-        proposal = item.opening_requests.get()
-        approved, _ = self.decide({'id': str(proposal.pk), 'payload_digest': proposal.payload_digest})
-        self.assertEqual(approved.status_code, 200, approved.data)
-        self.assertEqual(balance(item)['current_stock'], Decimal('8.5'))
         self.assertEqual(client.patch(f'/api/erp/spares/{item.pk}/', {'quantity': '100'}, format='json').status_code, 400)
+        self.assertEqual(item.movements.get().recorded_by_id, self.requester.pk)
 
-    def test_spare_quantity_permission_and_invalid_values_roll_back_creation(self):
+    def test_spare_quantity_zero_invalid_values_and_creation_permission(self):
         body = {'creation_request_id': str(uuid4()), 'code': 'QTY-SP-02', 'name': 'Quantity spare', 'category': 'IMPORTED', 'unit': 'Each', 'quantity': '-1'}
         client = self.auth_client(self.requester)
         self.assertEqual(client.post('/api/erp/spares/', body, format='json').status_code, 400)
         self.assertFalse(SpareItem.objects.filter(code=body['code']).exists())
-
         self.requester.user_permissions.remove(*Permission.objects.filter(codename='request_spareopening'))
-        self.assertEqual(client.post('/api/erp/spares/', {**body, 'quantity': '0'}, format='json').status_code, 403)
-        self.assertFalse(SpareItem.objects.filter(code=body['code']).exists())
+        response = client.post('/api/erp/spares/', {**body, 'quantity': '0'}, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(balance(SpareItem.objects.get(pk=response.data['id']))['current_stock'], 0)
+        self.assertEqual(self.auth_client(self.reviewer).post('/api/erp/spares/', {**body, 'code': 'FORBIDDEN', 'quantity': '2'}, format='json').status_code, 403)
 
     def test_saved_departments_work_for_spares_quantity_and_movements(self):
         from erp.models import SharedEntry
@@ -90,9 +89,8 @@ class SpareOpeningTests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         item = SpareItem.objects.get(pk=response.data['id'])
         self.assertEqual(item.department, 'Extruder Machine')
-        proposal = item.opening_requests.get()
-        approved, _ = self.decide({'id': str(proposal.pk), 'payload_digest': proposal.payload_digest})
-        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertFalse(item.opening_requests.exists())
+        self.assertEqual(balance(item)['current_stock'], Decimal('5'))
         movement = client.post(f'/api/erp/spares/{item.pk}/movements/', {'request_id': str(uuid4()), 'date': timezone.localdate().isoformat(), 'movement_type': 'IN', 'quantity': '2', 'unit': 'Each', 'department': 'Extruder Machine'}, format='json')
         self.assertEqual(movement.status_code, 201, movement.data)
         self.assertEqual(movement.data['department'], 'Extruder Machine')
