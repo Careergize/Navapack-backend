@@ -8,7 +8,7 @@ GET `/api/erp/spares/monthly-ledger/?month=2026-11` requires spare-view and
 movement-history permissions. Add `download=xlsx` for an Excel workbook with
 typed dates/numbers, literal client text, column filters and frozen headers.
 
-Opening equals the approved initial count plus preceding IN minus preceding OUT.
+Opening equals the recorded initial count plus preceding IN minus preceding OUT.
 If the initial count is in the selected month, its quantity is shown as the opening
 with its actual date. Monthly IN/OUT exclude that count to avoid double counting.
 Closing = Opening + IN − OUT. The following month's opening uses the same dated
@@ -31,7 +31,7 @@ confirmed historical price. New/master price edits also create dated records.
 Unknown openings/prices remain unknown. Undated historical movements are flagged
 rather than silently dated from timestamps. Transactions show business dates and
 recorded timestamps. Add Spare accepts optional `quantity_date` alongside quantity
-to submit a correctly dated opening request; independent approval is preserved.
+to record a correctly dated initial quantity directly, without approval.
 Stock posting continues to reject pre-opening dates and dated negative balances.
 
 Deploy migration 0021, restart the backend and rebuild/deploy the frontend. Excel
