@@ -104,10 +104,6 @@ class InventoryMachineSerializer(serializers.Serializer):
     type = serializers.CharField(max_length=100, default='production')
     processIds = serializers.ListField(child=serializers.CharField(max_length=30), allow_empty=False)
     active = serializers.BooleanField(default=True)
-    manufacturer = serializers.CharField(max_length=150, allow_blank=True, required=False)
-    model_number = serializers.CharField(max_length=100, allow_blank=True, required=False)
-    serial_number = serializers.CharField(max_length=100, allow_blank=True, required=False)
-    location = serializers.CharField(max_length=150, allow_blank=True, required=False)
     notes = serializers.CharField(max_length=5000, allow_blank=True, required=False)
 
     def validate_processIds(self, values):
@@ -126,7 +122,8 @@ class InventoryMachineSerializer(serializers.Serializer):
 
 
 def machine_data(row):
-    return {**row.data, 'id': str(row.pk), 'name': row.name, 'active': row.data.get('active', True)}
+    data = {key: value for key, value in row.data.items() if key not in {'manufacturer', 'model_number', 'serial_number', 'location'}}
+    return {**data, 'id': str(row.pk), 'name': row.name, 'active': row.data.get('active', True)}
 
 
 class InventoryMachines(APIView):

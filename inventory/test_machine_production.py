@@ -55,7 +55,7 @@ class MachineProductionTests(TestCase):
     def test_register_create_selection_and_duplicates(self):
         manager = User.objects.create_user(username='manager', assigned_role=Role.objects.get(code='store_keeper'))
         process = ProductionProcess.objects.create(name='Printing', data={'department': 'Production'})
-        payload = {'name': 'Printer 2', 'department': 'Printing', 'type': 'Printer', 'processIds': [str(process.pk)], 'serial_number': 'S123', 'location': 'Floor 1'}
+        payload = {'name': 'Printer 2', 'department': 'Printing', 'type': 'Printer', 'processIds': [str(process.pk)]}
         response = self.machine_call('post', payload, manager)
         self.assertEqual(response.status_code, 201, response.data)
         machine_id = response.data['id']
@@ -93,3 +93,20 @@ class MachineProductionTests(TestCase):
         response = self.call('get', {})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['entries'][0]['machine'], 'Bag machine 1')
+
+    def test_machine_type_and_processes_are_optional(self):
+        manager = User.objects.create_user(username='optional-manager', assigned_role=Role.objects.get(code='store_keeper'))
+        for extra in ({}, {'type': '', 'processIds': []}):
+            with self.subTest(extra=extra):
+                response = self.machine_call('post', {'name': 'Optional ' + str(len(extra)), 'department': 'Production', **extra}, manager)
+                self.assertEqual(response.status_code, 201, response.data)
+                self.assertEqual(response.data['type'], '')
+                self.assertEqual(response.data['processIds'], [])
+
+    def test_removed_details_are_not_exposed(self):
+        self.machine.data.update(manufacturer='Legacy', model_number='M1', serial_number='S1', location='Old location')
+        self.machine.save()
+        response = self.machine_call()
+        row = next(m for m in response.data['machines'] if m['id'] == str(self.machine.pk))
+        for field in ('manufacturer', 'model_number', 'serial_number', 'location'):
+            self.assertNotIn(field, row)
