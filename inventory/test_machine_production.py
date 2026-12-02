@@ -33,7 +33,7 @@ class MachineProductionTests(TestCase):
         self.assertEqual(len(response.data['entries']), 1)
 
     def test_invalid_measurements_and_times(self):
-        for changes in ({'idle_minutes': 481}, {'waste_kg': '-1'}, {'output_weights_kg': ['0']}, {'date': '2099-01-01'}, {'overnight': False}):
+        for changes in ({'idle_minutes': 481}, {'waste_kg': '-1'}, {'output_weights_kg': ['0']}, {'date': '2099-01-01'}, {'overnight': False}, {'shift': 'Evening'}):
             with self.subTest(changes=changes):
                 self.assertEqual(self.call(data={**self.payload, **changes}).status_code, 400)
         self.assertEqual(MachineProductionEntry.objects.count(), 0)
@@ -85,7 +85,26 @@ class MachineProductionTests(TestCase):
         self.assertEqual(self.machine_call('patch', {'active': False}, machine_id=self.machine.pk).status_code, 403)
         self.assertEqual(self.call(data={**self.payload, 'machine_record': 999999}).status_code, 400)
         payload = {k: v for k, v in self.payload.items() if k != 'machine_record'}
-        self.assertEqual(self.call(data=payload).status_code, 400)
+        self.assertEqual(self.call(data=payload).status_code, 201)
+
+    def test_waste_only_entry_and_retry(self):
+        payload = {'id': str(uuid.uuid4()), 'waste_kg': '1.250'}
+        response = self.call(data=payload)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIsNone(response.data['machine_record'])
+        self.assertIsNone(response.data['running_minutes'])
+        self.assertIsNone(response.data['output_kg'])
+        self.assertIsNone(response.data['waste_percent'])
+        self.assertIsNone(response.data['roll_weight_kg'])
+        self.assertEqual(self.call(data=payload).status_code, 200)
+        self.assertEqual(MachineProductionEntry.objects.count(), 1)
+
+    def test_waste_is_required_and_other_fields_can_be_empty(self):
+        self.assertEqual(self.call(data={'id': str(uuid.uuid4())}).status_code, 400)
+        self.assertEqual(self.call(data={'id': str(uuid.uuid4()), 'waste_kg': None}).status_code, 400)
+        payload = {**self.payload, 'machine_record': None, 'process': '', 'shift': '', 'start_time': None, 'end_time': None, 'idle_minutes': None, 'cartons': None, 'roll_weight_kg': None, 'item': '', 'operator': '', 'output_weights_kg': [], 'waste_kg': '0'}
+        response = self.call(data=payload)
+        self.assertEqual(response.status_code, 201, response.data)
 
     def test_legacy_records_remain_readable(self):
         self.assertEqual(self.call().status_code, 201)

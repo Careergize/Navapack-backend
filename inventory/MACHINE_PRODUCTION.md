@@ -6,11 +6,11 @@ role permissions. Apply migrations before opening the new screen.
 
 ## Inventory machine register
 
-Inventory â†’ Machines uses the existing `erp.ProductionMachine` master, shared
-with Configuration â†’ Processes & Machines and job-card routing. GET/POST
+Inventory → Machines uses the existing `erp.ProductionMachine` master, shared
+with Configuration → Processes & Machines and job-card routing. GET/POST
 `/api/erp/machines/` lists or adds machines; PATCH `/api/erp/machines/<id>/`
-edits details or active status. Required fields are unique machine name/number,
-department, type, and one or more saved process IDs. Notes are optional.
+edits details or active status. Required fields are unique machine name/number and department.
+Machine type, supported process IDs and notes are optional.
 Names are checked without case.
 
 Migration 0015 adds a protected machine foreign key to production entries;
@@ -52,6 +52,10 @@ and role permissions enforce access on the server. There is no demo persistence
 fallback. Production records do not automatically issue raw stock, receive
 finished goods, or transfer waste to recycling; these require the existing stock
 workflows and confirmed material/product identities.
+
+Shift is selected as Day or Night in the production form and validated by the
+API. The overnight checkbox independently records whether the end time falls
+on the next day; historical shift text remains readable.
 
 Validation: `python manage.py test inventory.test_machine_production
 --settings=navapackbackend.local_settings --noinput`.

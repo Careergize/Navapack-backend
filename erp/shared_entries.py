@@ -79,6 +79,9 @@ def validate_content(key, content, previous, user):
         raise serializers.ValidationError('Invalid record structure.')
     if isinstance(content, list) and (len(content) > 10000 or any(not isinstance(row, dict) for row in content)):
         raise serializers.ValidationError('Records must be a list of objects (maximum 10,000).')
+    if key == 'master-departments':
+        from .machine_departments import validate_departments
+        validate_departments(content, previous)
     if key == 'labour-job-options':
         from .labour_jobs import validate_options
         validate_options(content, previous)
@@ -209,6 +212,9 @@ class SharedEntryDetail(APIView):
                 else:
                     entry = SharedEntry.objects.create(key=stored_key, content=content, version=next_version, updated_by=request.user)
                 EntryRevision.objects.create(entry=entry, version=next_version, command_id=command, content=content, content_hash=digest, actor=request.user)
+                if key == 'master-departments':
+                    from .machine_departments import sync_machine_departments
+                    sync_machine_departments(previous_content, content)
                 if key in {'invoices', 'inventory-ledger'}:
                     from accounting.integration import shared_saved
                     shared_saved(key, content, previous_content, request.user)

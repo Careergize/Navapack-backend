@@ -6,15 +6,21 @@ from rest_framework.views import APIView
 from .machine_models import MachineProductionEntry
 from erp.models import ProductionMachine, ProductionProcess
 from erp.production_workflow import allowed
+from erp.machine_departments import saved_departments, department_for_machine, validate_machine_department
 from .views import require
 
 
 class MachineEntrySerializer(serializers.ModelSerializer):
     id = serializers.UUIDField()
+    shift = serializers.ChoiceField(choices=['Day', 'Night'], allow_blank=True, required=False, default='')
+    waste_kg = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal('0'), required=True)
+    date = serializers.DateField(required=False)
     machine = serializers.CharField(read_only=True)
-    machine_record = serializers.PrimaryKeyRelatedField(queryset=ProductionMachine.objects.all(), required=True, allow_null=False)
+    department = serializers.CharField(read_only=True)
+    department_master_id = serializers.CharField(read_only=True)
+    machine_record = serializers.PrimaryKeyRelatedField(queryset=ProductionMachine.objects.all(), required=False, allow_null=True, default=None)
     remarks = serializers.CharField(max_length=5000, allow_blank=True, required=False)
-    output_weights_kg = serializers.ListField(child=serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal('0.001')), max_length=500, allow_empty=False)
+    output_weights_kg = serializers.ListField(child=serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal('0.001')), max_length=500, allow_empty=True, required=False, default=list)
     elapsed_minutes = serializers.SerializerMethodField()
     running_minutes = serializers.SerializerMethodField()
     output_kg = serializers.SerializerMethodField()
@@ -26,39 +32,51 @@ class MachineEntrySerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at']
 
     def get_elapsed_minutes(self, obj):
+        if obj.start_time is None or obj.end_time is None:
+            return None
         return (obj.end_time.hour * 60 + obj.end_time.minute - obj.start_time.hour * 60 - obj.start_time.minute) + (1440 if obj.overnight else 0)
 
     def get_running_minutes(self, obj):
-        return self.get_elapsed_minutes(obj) - obj.idle_minutes
+        elapsed = self.get_elapsed_minutes(obj)
+        return elapsed - obj.idle_minutes if elapsed is not None and obj.idle_minutes is not None else None
 
     def get_output_kg(self, obj):
+        if not obj.output_weights_kg:
+            return None
         return str(sum((Decimal(str(w)) for w in obj.output_weights_kg), Decimal(0)))
 
     def get_waste_percent(self, obj):
+        if not obj.output_weights_kg:
+            return None
         total = Decimal(self.get_output_kg(obj)) + obj.waste_kg
         return str(round(obj.waste_kg / total * 100, 2)) if total else '0'
 
     def validate(self, attrs):
-        machine = attrs['machine_record']
-        if not machine.data.get('active', True) and not MachineProductionEntry.objects.filter(pk=attrs['id'], machine_record=machine).exists():
+        machine = attrs.get('machine_record')
+        if machine and not machine.data.get('active', True) and not MachineProductionEntry.objects.filter(pk=attrs['id'], machine_record=machine).exists():
             raise serializers.ValidationError({'machine_record': 'Select an active machine.'})
         # Keep the historical label even if the machine is later renamed.
         previous = MachineProductionEntry.objects.filter(pk=attrs['id']).first()
-        attrs['machine'] = previous.machine if previous and previous.machine_record_id == machine.pk else machine.name
-        if not previous and machine.data.get('processIds'):
+        attrs['machine'] = (previous.machine if previous and previous.machine_record_id == machine.pk else machine.name) if machine else ''
+        department = department_for_machine(machine.data) if machine else {'department': '', 'departmentId': ''}
+        attrs['department'] = previous.department if previous else department['department']
+        attrs['department_master_id'] = previous.department_master_id if previous else department['departmentId']
+        attrs.setdefault('date', previous.date if previous else timezone.localdate())
+        if not previous and machine and attrs.get('process') and machine.data.get('processIds'):
             names = ProductionProcess.objects.filter(pk__in=machine.data['processIds']).values_list('name', flat=True)
             if attrs['process'] not in names:
                 raise serializers.ValidationError({'process': 'Select a supported process for this machine.'})
         if attrs['date'] > timezone.localdate():
             raise serializers.ValidationError({'date': 'Future production dates are not allowed.'})
-        start, end = attrs['start_time'], attrs['end_time']
-        elapsed = end.hour * 60 + end.minute - start.hour * 60 - start.minute + (1440 if attrs.get('overnight', False) else 0)
-        if not 0 < elapsed <= 1440:
-            raise serializers.ValidationError('Use a valid duration up to 24 hours; select overnight when the shift crosses midnight.')
-        if attrs.get('idle_minutes', 0) > elapsed:
-            raise serializers.ValidationError({'idle_minutes': 'Idle time cannot exceed shift duration.'})
-        if attrs['roll_weight_kg'] <= 0 or attrs.get('waste_kg', 0) < 0:
-            raise serializers.ValidationError('Roll weight must be positive and waste cannot be negative.')
+        start, end = attrs.get('start_time'), attrs.get('end_time')
+        if start is not None and end is not None:
+            elapsed = end.hour * 60 + end.minute - start.hour * 60 - start.minute + (1440 if attrs.get('overnight', False) else 0)
+            if not 0 < elapsed <= 1440:
+                raise serializers.ValidationError('Use a valid duration up to 24 hours; select overnight when the shift crosses midnight.')
+            if attrs.get('idle_minutes') is not None and attrs['idle_minutes'] > elapsed:
+                raise serializers.ValidationError({'idle_minutes': 'Idle time cannot exceed shift duration.'})
+        if attrs.get('roll_weight_kg') is not None and attrs['roll_weight_kg'] <= 0:
+            raise serializers.ValidationError({'roll_weight_kg': 'Roll weight must be positive when provided.'})
         if attrs.get('pieces_per_packet') is not None and attrs['pieces_per_packet'] < 1:
             raise serializers.ValidationError({'pieces_per_packet': 'Enter a positive whole number.'})
         # JSON stores exact decimal strings, not binary floating point values.
@@ -100,11 +118,17 @@ class MachineProductionEntries(APIView):
 
 class InventoryMachineSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=150)
-    department = serializers.CharField(max_length=150)
-    type = serializers.CharField(max_length=100, default='production')
-    processIds = serializers.ListField(child=serializers.CharField(max_length=30), allow_empty=False)
+    department = serializers.CharField(max_length=150, required=False)
+    departmentId = serializers.CharField(max_length=150, required=False)
+    type = serializers.CharField(max_length=100, allow_blank=True, default='')
+    processIds = serializers.ListField(child=serializers.CharField(max_length=30), allow_empty=True, default=list)
     active = serializers.BooleanField(default=True)
     notes = serializers.CharField(max_length=5000, allow_blank=True, required=False)
+
+    def validate(self, attrs):
+        if not self.partial or 'department' in attrs or 'departmentId' in attrs:
+            attrs.update(validate_machine_department(attrs))
+        return attrs
 
     def validate_processIds(self, values):
         ids = [str(serializers.IntegerField(min_value=1).run_validation(v)) for v in values]
@@ -121,9 +145,9 @@ class InventoryMachineSerializer(serializers.Serializer):
         return value
 
 
-def machine_data(row):
+def machine_data(row, departments=None):
     data = {key: value for key, value in row.data.items() if key not in {'manufacturer', 'model_number', 'serial_number', 'location'}}
-    return {**data, 'id': str(row.pk), 'name': row.name, 'active': row.data.get('active', True)}
+    return {**data, **department_for_machine(data, departments), 'id': str(row.pk), 'name': row.name, 'active': row.data.get('active', True)}
 
 
 class InventoryMachines(APIView):
@@ -131,7 +155,8 @@ class InventoryMachines(APIView):
 
     def get(self, request):
         allowed(request.user, 'view_productionmachine')
-        return Response({'machines': [machine_data(row) for row in ProductionMachine.objects.all()],
+        departments = saved_departments()
+        return Response({'machines': [machine_data(row, departments) for row in ProductionMachine.objects.all()],
                          'processes': [{**row.data, 'id': str(row.pk), 'name': row.name} for row in ProductionProcess.objects.all()],
                          'canAdd': request.user.has_perm('erp.add_productionmachine'),
                          'canEdit': request.user.has_perm('erp.change_productionmachine')})
@@ -139,10 +164,12 @@ class InventoryMachines(APIView):
     def post(self, request):
         allowed(request.user, 'add_productionmachine')
         serializer = InventoryMachineSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
         from django.db import transaction, IntegrityError
         try:
             with transaction.atomic():
+                from erp.models import SharedEntry
+                SharedEntry.objects.select_for_update().filter(pk='master-departments').first()
+                serializer.is_valid(raise_exception=True)
                 machine = ProductionMachine.objects.create(name=serializer.validated_data['name'], data=serializer.validated_data)
         except IntegrityError:
             return Response({'detail': 'Machine name already exists. Reload the register.'}, status=409)
@@ -158,6 +185,8 @@ class InventoryMachineDetail(APIView):
         from django.db import transaction, IntegrityError
         try:
             with transaction.atomic():
+                from erp.models import SharedEntry
+                SharedEntry.objects.select_for_update().filter(pk='master-departments').first()
                 machine = get_object_or_404(ProductionMachine.objects.select_for_update(), pk=machine_id)
                 serializer = InventoryMachineSerializer(data=request.data, partial=True, context={'machine': machine})
                 serializer.is_valid(raise_exception=True)

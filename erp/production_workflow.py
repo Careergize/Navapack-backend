@@ -196,10 +196,15 @@ class Machines(APIView):
 
     def get(self, request):
         allowed(request.user, 'view_productionprocess')
-        return Response([{**row.data, 'id': str(row.pk)} for row in ProductionMachine.objects.all()])
+        from .machine_departments import department_for_machine, saved_departments
+        departments = saved_departments()
+        return Response([{**row.data, **department_for_machine(row.data, departments), 'id': str(row.pk)} for row in ProductionMachine.objects.all()])
 
+    @transaction.atomic
     def post(self, request):
         allowed(request.user, 'add_productionprocess')
+        from .models import SharedEntry
+        SharedEntry.objects.select_for_update().filter(pk='master-departments').first()
         name = serializers.CharField(max_length=150).run_validation(request.data.get('name'))
         department = serializers.CharField(max_length=150).run_validation(request.data.get('department'))
         ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False).run_validation(request.data.get('processIds', []))
@@ -210,6 +215,10 @@ class Machines(APIView):
             fail('This machine already exists.')
         data = {'name': name, 'department': department, 'type': str(request.data.get('type', 'production')),
                 'active': True, 'processIds': ids}
+        from .machine_departments import validate_machine_department
+        if request.data.get('departmentId'):
+            data['departmentId'] = request.data['departmentId']
+        data.update(validate_machine_department(data))
         row = ProductionMachine.objects.create(name=name, data=data)
         return Response({'id': str(row.pk), **data}, status=201)
 
