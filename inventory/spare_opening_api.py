@@ -65,7 +65,8 @@ class SpareOpeningViewMixin:
         super().initial(request,*args,**kwargs)
         self._spares_storage=storage_status(include_openings=False)
         self._spares_opening_storage=storage_status()
-        needed=self._spares_opening_storage if self.action in {'opening_requests','item_openings','review_opening'} else self._spares_storage
+        quantity_on_create = self.action == 'create' and request.data.get('quantity') not in (None, '')
+        needed=self._spares_opening_storage if quantity_on_create or self.action in {'opening_requests','item_openings','review_opening'} else self._spares_storage
         if self.action!='capabilities' and not needed[0]:
             code=needed[1]
             raise SparesStorageUnavailable(code,'Required Spares catalogue/approval migrations are not installed on this API.' if code=='spares_migrations_required' else 'The Spares API cannot verify storage availability. Retry later.')

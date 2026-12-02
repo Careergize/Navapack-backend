@@ -4,7 +4,7 @@ import json
 import time
 from functools import wraps
 from decimal import Decimal
-from uuid import uuid4
+from uuid import uuid4, uuid5, NAMESPACE_URL
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection, transaction, OperationalError
 from django.db.models import F
@@ -194,10 +194,11 @@ def save_item(serializer, actor):
     model = serializer.Meta.model
     values = dict(serializer.validated_data)
     opening = values.pop('opening_stock', None)
+    quantity = values.pop('quantity', None)
     if model == SpareItem and opening is not None:
         raise serializers.ValidationError({'opening_stock':'Use a spare opening request with independent approval; master creation cannot post openings.'})
     request_id = values.get('creation_request_id')
-    initial_digest = digest({**values, 'opening_stock':opening})
+    initial_digest = digest({**values, 'opening_stock':opening, **({'quantity': quantity} if quantity is not None else {})})
     if serializer.instance is None and request_id:
         previous = model.objects.filter(creation_request_id=request_id).first()
         if previous:
@@ -239,6 +240,14 @@ def save_item(serializer, actor):
         raise serializers.ValidationError({'code':'An item with this code already exists.'})
     item = model.objects.create(**values, created_by=actor, updated_by=actor, creation_digest=initial_digest)
     audit(item,actor,'Item Created',None,snapshot(item),item.code)
+    if model == SpareItem and quantity is not None:
+        from .spare_openings import submit_opening
+        submit_opening(item.pk, {
+            'submission_id': str(uuid5(NAMESPACE_URL, f'navapack-spare-create-opening:{item.pk}')),
+            'quantity': str(quantity), 'unit': item.unit, 'date': timezone.localdate().isoformat(),
+            'department': item.department, 'reference': item.code,
+            'remarks': 'Opening quantity entered when adding the spare.',
+        }, actor)
     if opening is not None:
         movement_model_name = 'consumablestockmovement' if model == Consumable else 'sparestockmovement'
         if not actor.has_perm(f'inventory.add_{movement_model_name}') or not actor.has_perm(f'inventory.view_{model._meta.model_name}'):

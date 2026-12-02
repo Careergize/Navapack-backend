@@ -33,16 +33,23 @@ class ItemSerializer(serializers.ModelSerializer):
         return attrs
 
 class SpareSerializer(ItemSerializer):
+    quantity = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False, write_only=True)
     opening_state=serializers.SerializerMethodField()
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.instance is not None and 'quantity' in attrs:
+            raise serializers.ValidationError({'quantity': 'Use stock movements or the opening-request workflow to change an existing spare quantity.'})
+        return attrs
     def get_opening_state(self,obj):
         if balance(obj)['opening_stock'] is not None:return {'status':'INITIALIZED','request_id':None}
         view=self.context.get('view')
         if view and not getattr(view,'_spares_opening_storage',(True,'ready'))[0]:return {'status':'UNAVAILABLE','request_id':None}
         pending=obj.opening_requests.filter(status='PENDING').first()
-        return {'status':'PENDING' if pending else 'UNKNOWN','request_id':str(pending.pk) if pending else None}
+        return {'status':'PENDING' if pending else 'UNKNOWN','request_id':str(pending.pk) if pending else None,
+                'quantity':str(pending.quantity) if pending else None}
     class Meta:
         model=SpareItem
-        fields=COMMON_FIELDS+['category','minimum_stock','opening_state']
+        fields=COMMON_FIELDS+['category','minimum_stock','opening_state','quantity']
         read_only_fields=READ_ONLY
         extra_kwargs={'code':{'validators':[]},'minimum_stock':{'min_value':0},'unit_cost':{'min_value':0},'creation_request_id':{'validators':[]}}
 
