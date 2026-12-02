@@ -195,10 +195,11 @@ def save_item(serializer, actor):
     values = dict(serializer.validated_data)
     opening = values.pop('opening_stock', None)
     quantity = values.pop('quantity', None)
+    quantity_date = values.pop('quantity_date', None)
     if model == SpareItem and opening is not None:
         raise serializers.ValidationError({'opening_stock':'Use a spare opening request with independent approval; master creation cannot post openings.'})
     request_id = values.get('creation_request_id')
-    initial_digest = digest({**values, 'opening_stock':opening, **({'quantity': quantity} if quantity is not None else {})})
+    initial_digest = digest({**values, 'opening_stock':opening, **({'quantity': quantity} if quantity is not None else {}), **({'quantity_date': quantity_date} if quantity_date is not None else {})})
     if serializer.instance is None and request_id:
         previous = model.objects.filter(creation_request_id=request_id).first()
         if previous:
@@ -219,6 +220,9 @@ def save_item(serializer, actor):
         for key,value in values.items():
             if key != 'creation_request_id': setattr(item,key,value)
         item.updated_by=actor; item.save()
+        if model == SpareItem and 'unit_cost' in values and values['unit_cost'] is not None and before.get('unit_cost') != str(values['unit_cost']):
+            from .catalog_models import SpareUnitPrice
+            SpareUnitPrice.objects.create(item=item, request_id=uuid4(), date=timezone.localdate(), price=values['unit_cost'], created_by=actor)
         if before['is_active'] != item.is_active:
             audit(item,actor,'Item Activated / Deactivated',before['is_active'],item.is_active,item.code)
         audit(item,actor,'Item Updated',before,snapshot(item),item.code)
@@ -240,11 +244,14 @@ def save_item(serializer, actor):
         raise serializers.ValidationError({'code':'An item with this code already exists.'})
     item = model.objects.create(**values, created_by=actor, updated_by=actor, creation_digest=initial_digest)
     audit(item,actor,'Item Created',None,snapshot(item),item.code)
+    if model == SpareItem and item.unit_cost is not None:
+        from .catalog_models import SpareUnitPrice
+        SpareUnitPrice.objects.create(item=item, request_id=uuid4(), date=quantity_date or timezone.localdate(), price=item.unit_cost, created_by=actor)
     if model == SpareItem and quantity is not None:
         from .spare_openings import submit_opening
         submit_opening(item.pk, {
             'submission_id': str(uuid5(NAMESPACE_URL, f'navapack-spare-create-opening:{item.pk}')),
-            'quantity': str(quantity), 'unit': item.unit, 'date': timezone.localdate().isoformat(),
+            'quantity': str(quantity), 'unit': item.unit, 'date': (quantity_date or timezone.localdate()).isoformat(),
             'department': item.department, 'reference': item.code,
             'remarks': 'Opening quantity entered when adding the spare.',
         }, actor)

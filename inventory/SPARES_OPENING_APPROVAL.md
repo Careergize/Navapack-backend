@@ -100,3 +100,17 @@ Evidence: backend/tmp/spares-opening-baseline.txt, spares-opening-focused-final.
 Implemented but not fully verified: interactive desktop/mobile UI and target database/deployment behavior.
 Pending: separately approved target rollout/migrations, explicit role assignments, actual served API URL/revisions and browser acceptance.
 Blocked certification: the unrelated six baseline test errors and unexplained shared database hash change prevent claiming a completely clean full suite or byte-identical shared data. No new test failure remains in executed checks.
+## Quantity while adding a spare
+
+The Add Spare form now offers Quantity instead of Minimum stock. Optional
+`quantity` on POST `/api/erp/spares/` atomically creates the spare and submits an
+opening request using its unit, department and today's date. Zero is allowed.
+Explicit opening-request permission is required when a quantity is supplied;
+permission or validation failures roll back the spare creation as well.
+
+The quantity participates in the creation request digest. Repeating the same
+creation request returns the saved item without adding another proposal;
+changed quantities with the same request ID are rejected. Pending quantity is
+returned in `opening_state.quantity` and shown in the item editor. Approval and
+stock movement remain on the existing independent-review workflow. PATCH cannot
+overwrite quantity. No database migration is needed for this addition.

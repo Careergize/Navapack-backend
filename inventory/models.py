@@ -103,3 +103,4 @@ class ProcurementPlanRevision(models.Model):
 from .catalog_models import SpareItem, Consumable, SpareStockMovement, ConsumableStockMovement, CatalogueSequence, ConsumableCodeReservation  # noqa: F401
 
 from .spare_opening_models import SpareOpeningRequest, SpareOpeningDecision  # noqa: F401
+from .catalog_models import SpareUnitPrice  # noqa: F401

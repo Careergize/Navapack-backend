@@ -34,11 +34,16 @@ class ItemSerializer(serializers.ModelSerializer):
 
 class SpareSerializer(ItemSerializer):
     quantity = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False, write_only=True)
+    quantity_date = serializers.DateField(required=False, write_only=True)
     opening_state=serializers.SerializerMethodField()
     def validate(self, attrs):
         attrs = super().validate(attrs)
         if self.instance is not None and 'quantity' in attrs:
             raise serializers.ValidationError({'quantity': 'Use stock movements or the opening-request workflow to change an existing spare quantity.'})
+        if 'quantity_date' in attrs:
+            from django.utils import timezone
+            if 'quantity' not in attrs or attrs['quantity_date'] > timezone.localdate():
+                raise serializers.ValidationError({'quantity_date': 'Provide quantity and an opening date no later than today.'})
         return attrs
     def get_opening_state(self,obj):
         if balance(obj)['opening_stock'] is not None:return {'status':'INITIALIZED','request_id':None}
@@ -49,7 +54,7 @@ class SpareSerializer(ItemSerializer):
                 'quantity':str(pending.quantity) if pending else None}
     class Meta:
         model=SpareItem
-        fields=COMMON_FIELDS+['category','minimum_stock','opening_state','quantity']
+        fields=COMMON_FIELDS+['category','minimum_stock','opening_state','quantity','quantity_date']
         read_only_fields=READ_ONLY
         extra_kwargs={'code':{'validators':[]},'minimum_stock':{'min_value':0},'unit_cost':{'min_value':0},'creation_request_id':{'validators':[]}}
 
@@ -200,3 +205,22 @@ class ConsumableViewSet(RegisterViewSet):
 class SpareViewSet(SpareOpeningViewMixin,RegisterViewSet):
     queryset=SpareItem.objects.all()
     serializer_class=SpareSerializer
+
+    @action(detail=False, methods=['get'], url_path='monthly-ledger')
+    def monthly_ledger(self, request):
+        self.require_history()
+        from django.utils import timezone
+        from .spare_monthly import monthly_ledger, export_ledger
+        report = monthly_ledger(self.get_queryset().prefetch_related('unit_prices'), request.query_params.get('month', timezone.localdate().strftime('%Y-%m')))
+        report['can_set_price'] = request.user.has_perm('inventory.change_spareitem')
+        if request.query_params.get('download') == 'xlsx':
+            return export_ledger(report)
+        return Response(report)
+
+    @action(detail=True, methods=['post'], url_path='unit-prices')
+    def unit_prices(self, request, pk=None):
+        if not request.user.has_perm('inventory.change_spareitem'):
+            raise PermissionDenied('Spare-edit permission is required to record unit prices.')
+        from .spare_monthly import record_price
+        price, created = record_price(self.get_object(), request.data, request.user)
+        return Response({'id': str(price.pk), 'date': price.date.isoformat(), 'price': str(price.price)}, status=201 if created else 200)

@@ -73,6 +73,20 @@ class Consumable(RegisterItem):
             models.CheckConstraint(condition=models.Q(unit_cost__isnull=True) | models.Q(unit_cost__gte=0), name='consumable_cost_nonnegative'),
         ]
 
+class SpareUnitPrice(ImmutableEvidence):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request_id = models.UUIDField(unique=True)
+    item = models.ForeignKey(SpareItem, on_delete=models.PROTECT, related_name='unit_prices')
+    date = models.DateField()
+    price = models.DecimalField(max_digits=20, decimal_places=6)
+    created_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['date', 'created_at']
+        constraints = [models.CheckConstraint(condition=models.Q(price__gte=0), name='spare_price_nonnegative')]
+
+
 class SpareStockMovement(ImmutableEvidence):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     item = models.ForeignKey(SpareItem, on_delete=models.PROTECT, related_name='movements')

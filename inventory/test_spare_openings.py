@@ -43,6 +43,7 @@ class SpareOpeningTests(TestCase):
         return self.auth_client(actor or self.requester).post(f'/api/erp/spares/{self.item.pk}/movements/',body,format='json'),body
     def test_pending_request_leaves_null_balance_and_immutable_snapshot(self):
         response,_=self.propose();self.assertEqual(response.status_code,201,response.data)
+
         self.assertEqual(response.data['status'],'PENDING');self.assertFalse(response.data['can_review'])
         self.assertIsNone(balance(self.item)['opening_stock']);self.assertIsNone(balance(self.item)['current_stock']);self.assertEqual(SpareStockMovement.objects.count(),0)
         item=self.auth_client(self.requester).get(f'/api/erp/spares/{self.item.pk}/').data
@@ -50,6 +51,34 @@ class SpareOpeningTests(TestCase):
         pending=SpareOpeningRequest.objects.get(pk=response.data['id']);pending.quantity=99
         with self.assertRaises(ModelValidationError):pending.save()
         with self.assertRaises(ModelValidationError):SpareOpeningRequest.objects.filter(pk=pending.pk).update(status='APPROVED')
+
+    def test_create_spare_quantity_submits_one_opening_and_approval_posts_stock(self):
+        body = {'creation_request_id': str(uuid4()), 'code': 'QTY-SP-01', 'name': 'Quantity bearing', 'category': 'LOCAL', 'unit': 'Each', 'quantity': '8.5'}
+        client = self.auth_client(self.requester)
+        response = client.post('/api/erp/spares/', body, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        item = SpareItem.objects.get(pk=response.data['id'])
+        self.assertIsNone(balance(item)['current_stock'])
+        self.assertEqual(response.data['opening_state']['status'], 'PENDING')
+        self.assertEqual(Decimal(response.data['opening_state']['quantity']), Decimal('8.5'))
+        repeat = client.post('/api/erp/spares/', body, format='json')
+        self.assertIn(repeat.status_code, [200, 201], repeat.data)
+        self.assertEqual(item.opening_requests.count(), 1)
+        self.assertEqual(client.post('/api/erp/spares/', {**body, 'quantity': '9'}, format='json').status_code, 400)
+        proposal = item.opening_requests.get()
+        approved, _ = self.decide({'id': str(proposal.pk), 'payload_digest': proposal.payload_digest})
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(balance(item)['current_stock'], Decimal('8.5'))
+        self.assertEqual(client.patch(f'/api/erp/spares/{item.pk}/', {'quantity': '100'}, format='json').status_code, 400)
+
+    def test_spare_quantity_permission_and_invalid_values_roll_back_creation(self):
+        body = {'creation_request_id': str(uuid4()), 'code': 'QTY-SP-02', 'name': 'Quantity spare', 'category': 'IMPORTED', 'unit': 'Each', 'quantity': '-1'}
+        client = self.auth_client(self.requester)
+        self.assertEqual(client.post('/api/erp/spares/', body, format='json').status_code, 400)
+        self.assertFalse(SpareItem.objects.filter(code=body['code']).exists())
+        self.requester.user_permissions.remove(*Permission.objects.filter(codename='request_spareopening'))
+        self.assertEqual(client.post('/api/erp/spares/', {**body, 'quantity': '0'}, format='json').status_code, 403)
+        self.assertFalse(SpareItem.objects.filter(code=body['code']).exists())
     def test_independent_approval_posts_once_with_both_actor_evidence(self):
         response,_=self.propose();approved,_=self.decide(response.data);self.assertEqual(approved.status_code,200,approved.data)
         self.assertEqual(approved.data['status'],'APPROVED');self.assertEqual(approved.data['decision']['reviewer'],self.reviewer.pk)
