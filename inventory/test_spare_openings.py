@@ -76,9 +76,28 @@ class SpareOpeningTests(TestCase):
         client = self.auth_client(self.requester)
         self.assertEqual(client.post('/api/erp/spares/', body, format='json').status_code, 400)
         self.assertFalse(SpareItem.objects.filter(code=body['code']).exists())
+
         self.requester.user_permissions.remove(*Permission.objects.filter(codename='request_spareopening'))
         self.assertEqual(client.post('/api/erp/spares/', {**body, 'quantity': '0'}, format='json').status_code, 403)
         self.assertFalse(SpareItem.objects.filter(code=body['code']).exists())
+
+    def test_saved_departments_work_for_spares_quantity_and_movements(self):
+        from erp.models import SharedEntry
+        SharedEntry.objects.create(key='master-departments', content=[{'id': 'extruder', 'name': 'Extruder Machine'}], updated_by=self.requester)
+        client = self.auth_client(self.requester)
+        body = {'creation_request_id': str(uuid4()), 'code': 'DEPT-SP-01', 'name': 'Extruder spare', 'category': 'LOCAL', 'unit': 'Each', 'department': 'Extruder Machine', 'quantity': '5'}
+        response = client.post('/api/erp/spares/', body, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        item = SpareItem.objects.get(pk=response.data['id'])
+        self.assertEqual(item.department, 'Extruder Machine')
+        proposal = item.opening_requests.get()
+        approved, _ = self.decide({'id': str(proposal.pk), 'payload_digest': proposal.payload_digest})
+        self.assertEqual(approved.status_code, 200, approved.data)
+        movement = client.post(f'/api/erp/spares/{item.pk}/movements/', {'request_id': str(uuid4()), 'date': timezone.localdate().isoformat(), 'movement_type': 'IN', 'quantity': '2', 'unit': 'Each', 'department': 'Extruder Machine'}, format='json')
+        self.assertEqual(movement.status_code, 201, movement.data)
+        self.assertEqual(movement.data['department'], 'Extruder Machine')
+        invalid = {**body, 'creation_request_id': str(uuid4()), 'code': 'DEPT-SP-02', 'department': 'Unknown custom department'}
+        self.assertEqual(client.post('/api/erp/spares/', invalid, format='json').status_code, 400)
     def test_independent_approval_posts_once_with_both_actor_evidence(self):
         response,_=self.propose();approved,_=self.decide(response.data);self.assertEqual(approved.status_code,200,approved.data)
         self.assertEqual(approved.data['status'],'APPROVED');self.assertEqual(approved.data['decision']['reviewer'],self.reviewer.pk)

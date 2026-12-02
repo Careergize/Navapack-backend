@@ -51,6 +51,10 @@ class StrictInput(serializers.Serializer):
 
 
 class OpeningInput(StrictInput):
+    def __init__(self, *args, department_choices=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .spare_departments import spare_department_choices
+        self.fields['department'].choices = department_choices if department_choices is not None else spare_department_choices()
     submission_id = serializers.UUIDField()
     quantity = serializers.DecimalField(max_digits=20,decimal_places=6,min_value=0)
     unit = serializers.CharField(max_length=30)
@@ -71,7 +75,9 @@ class ReviewInput(StrictInput):
 def submit_opening(item_id, data, actor):
     if not can_request(actor):
         raise PermissionDenied('An explicitly assigned spare-opening request permission is required.')
-    s=OpeningInput(data=data);s.is_valid(raise_exception=True);v=s.validated_data
+    item=SpareItem.objects.get(pk=item_id)
+    from .spare_departments import spare_department_choices
+    s=OpeningInput(data=data, department_choices=spare_department_choices(item.department));s.is_valid(raise_exception=True);v=s.validated_data
     original=SpareOpeningRequest.objects.filter(submission_id=v['submission_id']).first()
     payload_digest=digest({'item':str(item_id),**v})
     if original:

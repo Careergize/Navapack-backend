@@ -26,7 +26,11 @@ class ItemSerializer(serializers.ModelSerializer):
     def validate(self,attrs):
         if self.instance and attrs.get('code',self.instance.code)!=self.instance.code:
             raise serializers.ValidationError({'code':'Item codes are immutable.'})
-        if attrs.get('department') and attrs['department'] not in DEPARTMENTS:
+        department_choices = DEPARTMENTS
+        if self.Meta.model == SpareItem:
+            from .spare_departments import spare_department_choices
+            department_choices = spare_department_choices(self.instance.department if self.instance else '')
+        if attrs.get('department') and attrs['department'] not in department_choices:
             raise serializers.ValidationError({'department':'Select a supported department.'})
         if self.instance and 'creation_request_id' in attrs:
             raise serializers.ValidationError({'creation_request_id':'Creation identity cannot be edited.'})

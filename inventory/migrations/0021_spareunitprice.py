@@ -3,6 +3,15 @@
 import django.db.models.deletion
 import uuid
 from django.db import migrations, models
+from django.utils import timezone
+
+
+def seed_current_prices(apps, schema_editor):
+    Item = apps.get_model('inventory', 'SpareItem')
+    Price = apps.get_model('inventory', 'SpareUnitPrice')
+    for item in Item.objects.exclude(unit_cost=None):
+        Price.objects.create(item_id=item.pk, request_id=uuid.uuid4(), date=timezone.localdate(),
+                             price=item.unit_cost, created_by_id=item.updated_by_id or item.created_by_id)
 
 
 class Migration(migrations.Migration):
@@ -29,4 +38,5 @@ class Migration(migrations.Migration):
                 'constraints': [models.CheckConstraint(condition=models.Q(('price__gte', 0)), name='spare_price_nonnegative')],
             },
         ),
+        migrations.RunPython(seed_current_prices, migrations.RunPython.noop),
     ]

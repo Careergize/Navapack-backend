@@ -97,7 +97,7 @@ def export_ledger(report):
     sheet.append(['Monthly spares ledger', report['month']])
     sheet.append(['Closing = Opening + IN − OUT. Next month opening carries forward automatically.'])
     sheet.append([report['price_policy']])
-    sheet.append(['Unknown balances/prices stay blank. Opening date identifies the initial approved count.'])
+    sheet.append(['Known closing amount', Decimal(report['total_known_amount']), 'Incomplete items', report['incomplete_items'], 'Unknown balances/prices stay blank.'])
     sheet.append(['Code', 'Spare item', 'Category', 'Unit', 'Opening date', 'Opening quantity', 'IN', 'OUT', 'Closing quantity', 'Price per unit', 'Price date', 'Total amount', 'Status'])
     for row in report['rows']:
         sheet.append([row['code'], row['name'], row['category'], row['unit'], date.fromisoformat(row['opening_date']) if row['opening_date'] else None,

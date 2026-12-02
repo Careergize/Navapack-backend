@@ -114,3 +114,9 @@ changed quantities with the same request ID are rejected. Pending quantity is
 returned in `opening_state.quantity` and shown in the item editor. Approval and
 stock movement remain on the existing independent-review workflow. PATCH cannot
 overwrite quantity. No database migration is needed for this addition.
+
+Spares master and Stock IN/OUT department dropdowns load the existing shared
+Masters → Departments list. Choosing a spare fills its saved department during
+posting. Spare creation, opening requests and ordinary posting accept those
+saved department names, while retaining valid historical labels. Consumables
+keep their existing department rules. No new schema is needed for this change.

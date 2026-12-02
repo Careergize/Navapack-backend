@@ -106,6 +106,10 @@ def balance(item):
 
 
 class MovementInput(serializers.Serializer):
+    def __init__(self, *args, department_choices=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if department_choices is not None:
+            self.fields['department'].choices = department_choices
     request_id = serializers.UUIDField()
     movement_type = serializers.ChoiceField(choices=['IN','OUT'])
     is_opening = serializers.BooleanField(default=False)
@@ -131,8 +135,14 @@ class MovementInput(serializers.Serializer):
 def post_movement(item_id, data, actor, item_model=SpareItem, *, _opening_authority=None):
     from .catalog_models import SpareStockMovement, ConsumableStockMovement
     movement_model = ConsumableStockMovement if item_model == Consumable else SpareStockMovement
-    s = MovementInput(data=data); s.is_valid(raise_exception=True); v = s.validated_data
     item = item_model.objects.get(pk=item_id)
+    choices = None
+    if item_model == SpareItem:
+        from .spare_departments import spare_department_choices
+        choices = spare_department_choices(item.department)
+        if _opening_authority is not None:
+            choices = list(dict.fromkeys([*choices, data.get('department', '')]))
+    s = MovementInput(data=data, department_choices=choices); s.is_valid(raise_exception=True); v = s.validated_data
     if item_model == SpareItem and v['is_opening']:
         from .spare_openings import validate_opening_authority
         validate_opening_authority(item, v, actor, _opening_authority)
