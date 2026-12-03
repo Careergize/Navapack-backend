@@ -96,3 +96,5 @@ Raw Materials exports the current Stock Levels, Movements, or Monthly Report vie
 The Raw Materials Monthly Report offers CSV and PDF downloads. CSV includes the selected month/date range, opening dates, exact decimal quantities and blank unknown balances, with formula-like text escaped for Excel. Stock Levels and Movements keep Excel/PDF downloads.
 
 Raw Material Stock IN for kg materials supports Bag entry: enter whole bags and a positive kg-per-bag value; the receipt posts their exact product in kg. Bag count and kg-per-bag persist on each receipt, appear in movement history and exports, and are included in idempotency validation. Apply inventory migration 0024 before deploying. Historical rows retain unknown packaging.
+
+Raw Material Stock OUT also supports Bag / kg entry. Bag count × kg per bag determines the kg issue; existing stock and QC availability checks still apply. Packaging persists in movement history and exports, and retries cannot double-issue. This extension uses the existing bag fields and needs no additional migration.

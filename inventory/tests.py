@@ -51,13 +51,41 @@ class InventoryTests(APITestCase):
 
     def test_invalid_bag_receipts_never_post(self):
         entry = {**self.entry, 'movementType': 'IN', 'quantity': 250, 'bagCount': 10, 'kgPerBag': '25'}
-        for changes in [{'bagCount': 0}, {'bagCount': '1.5'}, {'kgPerBag': '0'}, {'kgPerBag': '-1'}, {'kgPerBag': None}, {'bagCount': None}, {'quantity': 249}, {'movementType': 'OUT'}]:
+        for changes in [{'bagCount': 0}, {'bagCount': '1.5'}, {'kgPerBag': '0'}, {'kgPerBag': '-1'}, {'kgPerBag': None}, {'bagCount': None}, {'quantity': 249}]:
             response = self.client.post('/api/erp/raw-inventory/movements/', {**entry, **changes}, format='json')
             self.assertEqual(response.status_code, 400, response.data)
         self.material.unit = 'litre'
         self.material.save()
         response = self.client.post('/api/erp/raw-inventory/movements/', {**entry, 'unit': 'litre'}, format='json')
         self.assertEqual(response.status_code, 400)
+        self.assertFalse(RawMovement.objects.filter(material=self.material).exists())
+
+    def test_bag_stock_out_deducts_weight_and_retries_do_not_double_issue(self):
+        entry = {**self.entry, 'quantity': 50, 'bagCount': 2, 'kgPerBag': '25'}
+        response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['quantity'], 50)
+        self.assertEqual(response.data['bagCount'], 2)
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', entry, format='json').status_code, 200)
+        changed = {**entry, 'bagCount': 5, 'kgPerBag': '10'}
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', changed, format='json').status_code, 409)
+        movements = list(RawMovement.objects.filter(material=self.material))
+        self.assertEqual(len(movements), 1)
+        self.assertEqual(self.material.opening_stock - sum(m.quantity for m in movements), Decimal('50'))
+        rows = self.client.get('/api/erp/raw-inventory/').data['movements']
+        row = next(m for m in rows if m['id'] == entry['id'])
+        self.assertEqual((row['movementType'], row['bagCount']), ('OUT', 2))
+        self.assertEqual(Decimal(row['kgPerBag']), Decimal('25'))
+
+    def test_bag_stock_out_checks_converted_weight_against_available_stock(self):
+        entry = {**self.entry, 'quantity': 125, 'bagCount': 5, 'kgPerBag': '25'}
+        response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(RawMovement.objects.filter(material=self.material).exists())
+        self.material.opening_stock = None
+        self.material.save()
+        response = self.client.post('/api/erp/raw-inventory/movements/', {**entry, 'quantity': 25, 'bagCount': 1}, format='json')
+        self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(RawMovement.objects.filter(material=self.material).exists())
 
     def test_bag_receipt_decimal_weight_is_exact(self):

@@ -97,13 +97,13 @@ class RawMovementCreate(APIView):
                       'source_category': v.get('sourceCategory'), 'bag_count': v.get('bagCount'), 'kg_per_bag': v.get('kgPerBag')}
             bags, weight = fields['bag_count'], fields['kg_per_bag']
             if bags is not None or weight is not None:
-                if bags is None or weight is None or v['movementType'] != 'IN' or material.unit.lower() != 'kg':
-                    raise serializers.ValidationError('Bag receipts require Stock IN, a kg material, bag count and kg per bag.')
+                if bags is None or weight is None or material.unit.strip().lower() != 'kg':
+                    raise serializers.ValidationError('Bag movements require a kg material, bag count and kg per bag.')
                 with localcontext() as context:
                     context.prec = 64
                     total = bags * weight
                 if total > Decimal('99999999999999.999999') or v['quantity'] != total:
-                    raise serializers.ValidationError('Receipt quantity must equal bags multiplied by kg per bag.')
+                    raise serializers.ValidationError('Movement quantity must equal bags multiplied by kg per bag.')
             if v['movementType'] != 'IN' and v.get('sourceCategory'):
                 raise serializers.ValidationError({'sourceCategory': 'Source category applies only to Stock IN.'})
             previous = RawMovement.objects.filter(pk=str(v['id'])).first()
