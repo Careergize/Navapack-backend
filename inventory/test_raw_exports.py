@@ -17,7 +17,7 @@ class RawExportTests(APITestCase):
         self.item = RawMaterial.objects.create(id='export-grade', name='=Exact grade', family='HDPE', category='virgin', unit='kg', opening_stock=Decimal('10.125'), opening_date=date(2026, 1, 1))
         self.unknown = RawMaterial.objects.create(id='export-unknown', name='Unknown ink', family='Ink', category='ink', unit='litre', opening_stock=None, opening_date=date(2026, 1, 1))
         RawMovement.objects.create(id='export-prior', material=self.item, date=date(2026, 1, 15), movement_type='IN', quantity='2.125', source_category='LOCAL')
-        RawMovement.objects.create(id='export-in', material=self.item, date=date(2026, 2, 10), movement_type='IN', quantity='3.5', source_category='IMPORTED', reference='=literal reference')
+        RawMovement.objects.create(id='export-in', material=self.item, date=date(2026, 2, 10), movement_type='IN', quantity='3.5', source_category='IMPORTED', reference='=literal reference', bag_count=1, kg_per_bag=Decimal('3.5'))
         RawMovement.objects.create(id='export-out', material=self.item, date=date(2026, 2, 11), movement_type='OUT', quantity='1.25')
 
     def download(self, **params):
@@ -41,6 +41,8 @@ class RawExportTests(APITestCase):
         self.assertEqual(sheet.max_row, 6)
         self.assertEqual(sheet['A5'].value.date(), date(2026, 2, 10))
         self.assertEqual(sheet['D5'].value, 'Imported')
+        self.assertEqual(sheet['J5'].value, 1)
+        self.assertEqual(sheet['K5'].value, 3.5)
         self.assertEqual(sheet['H5'].value, '=literal reference')
         self.assertEqual(sheet['H5'].data_type, 's')
         self.assertEqual(sheet['D6'].value, 'Local')

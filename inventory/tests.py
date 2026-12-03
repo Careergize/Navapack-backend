@@ -35,6 +35,37 @@ class InventoryTests(APITestCase):
         self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', invalid, format='json').status_code, 400)
         self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', {**self.entry, 'sourceCategory': 'LOCAL'}, format='json').status_code, 400)
 
+    def test_bag_receipt_posts_kilograms_and_preserves_packaging(self):
+        entry = {**self.entry, 'movementType': 'IN', 'quantity': 250, 'bagCount': 10, 'kgPerBag': '25'}
+        response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        saved = RawMovement.objects.get(pk=entry['id'])
+        self.assertEqual((saved.quantity, saved.bag_count, saved.kg_per_bag), (Decimal('250'), 10, Decimal('25')))
+        row = next(m for m in self.client.get('/api/erp/raw-inventory/').data['movements'] if m['id'] == entry['id'])
+        self.assertEqual(row['bagCount'], 10)
+        self.assertEqual(Decimal(row['kgPerBag']), Decimal('25'))
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', entry, format='json').status_code, 200)
+        changed = {**entry, 'bagCount': 5, 'kgPerBag': '50'}
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', changed, format='json').status_code, 409)
+        self.assertEqual(RawMovement.objects.filter(material=self.material).count(), 1)
+
+    def test_invalid_bag_receipts_never_post(self):
+        entry = {**self.entry, 'movementType': 'IN', 'quantity': 250, 'bagCount': 10, 'kgPerBag': '25'}
+        for changes in [{'bagCount': 0}, {'bagCount': '1.5'}, {'kgPerBag': '0'}, {'kgPerBag': '-1'}, {'kgPerBag': None}, {'bagCount': None}, {'quantity': 249}, {'movementType': 'OUT'}]:
+            response = self.client.post('/api/erp/raw-inventory/movements/', {**entry, **changes}, format='json')
+            self.assertEqual(response.status_code, 400, response.data)
+        self.material.unit = 'litre'
+        self.material.save()
+        response = self.client.post('/api/erp/raw-inventory/movements/', {**entry, 'unit': 'litre'}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(RawMovement.objects.filter(material=self.material).exists())
+
+    def test_bag_receipt_decimal_weight_is_exact(self):
+        entry = {**self.entry, 'movementType': 'IN', 'quantity': '0.3', 'bagCount': 3, 'kgPerBag': '0.1'}
+        response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(RawMovement.objects.get(pk=entry['id']).quantity, Decimal('0.3'))
+
     def test_post_and_reload_from_another_session(self):
         response = self.client.post('/api/erp/raw-inventory/movements/', self.entry, format='json')
         self.assertEqual(response.status_code, 201, response.data)

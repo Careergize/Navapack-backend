@@ -39,10 +39,10 @@ def report_data(params):
             raise serializers.ValidationError('Use YYYY-MM for the reporting month.')
     items = RawMaterial.objects.filter(pk__in=ids).prefetch_related('movements').order_by('name', 'id')
     if view == 'movements':
-        headers = ['Date', 'Material / Grade', 'Category', 'Source category', 'Type', 'Quantity', 'Unit', 'Reference', 'Remarks']
+        headers = ['Date', 'Material / Grade', 'Category', 'Source category', 'Type', 'Quantity', 'Unit', 'Reference', 'Remarks', 'Bags', 'kg per bag']
         records = [(m, item) for item in items for m in item.movements.all() if direction == 'all' or m.movement_type == direction]
         records.sort(key=lambda pair: (pair[0].date, pair[0].pk), reverse=True)
-        rows = [[m.date, item.name, item.get_category_display(), m.get_source_category_display() if m.source_category else 'Not recorded', m.movement_type, m.quantity, item.unit, m.reference, m.remarks] for m, item in records]
+        rows = [[m.date, item.name, item.get_category_display(), m.get_source_category_display() if m.source_category else 'Not recorded', m.movement_type, m.quantity, item.unit, m.reference, m.remarks, m.bag_count, m.kg_per_bag] for m, item in records]
     else:
         headers = ['Material / Grade', 'Family', 'Opening date', 'Unit', 'Opening stock', 'Stock IN', 'Stock OUT', 'Closing stock' if start else 'Current stock', 'Status']
         rows = []
@@ -125,7 +125,7 @@ def pdf_bytes(data):
     title, period, headers, rows = data
     output = BytesIO()
     styles = getSampleStyleSheet()
-    cell_style = ParagraphStyle('InventoryCell', parent=styles['BodyText'], fontSize=7, leading=9, wordWrap='CJK')
+    cell_style = ParagraphStyle('InventoryCell', parent=styles['BodyText'], fontSize=7, leading=9, splitLongWords=1)
     head_style = ParagraphStyle('InventoryHeader', parent=cell_style, textColor=colors.white, fontName='Helvetica-Bold')
     def display(value):
         if value is None:
@@ -135,7 +135,7 @@ def pdf_bytes(data):
         if isinstance(value, Decimal):
             return format(value, 'f').rstrip('0').rstrip('.') if '.' in format(value, 'f') else str(value)
         return str(value)
-    widths = [64, 136, 75, 65, 38, 65, 34, 90, 203] if headers[0] == 'Date' else [165, 100, 68, 34, 70, 65, 65, 70, 133]
+    widths = [64, 126, 65, 65, 34, 65, 30, 70, 140, 40, 55] if headers[0] == 'Date' else [165, 100, 68, 34, 70, 65, 65, 70, 133]
     # Fit to the printable landscape A4 width.
     widths = [w * (landscape(A4)[0] - 48) / sum(widths) for w in widths]
     cells = [[Paragraph(escape(h), head_style) for h in headers]]
