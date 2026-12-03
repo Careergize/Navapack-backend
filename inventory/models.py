@@ -24,6 +24,8 @@ class RawMaterial(models.Model):
 
 
 class RawMovement(models.Model):
+    bag_count = models.PositiveIntegerField(null=True, blank=True)
+    kg_per_bag = models.DecimalField(max_digits=20, decimal_places=6, null=True, blank=True)
     source_category = models.CharField(max_length=8, choices=[('LOCAL', 'Local'), ('IMPORTED', 'Imported')], null=True, blank=True)
     # Stable client request UUID, or the original reference ledger ID.
     id = models.CharField(primary_key=True, max_length=100)

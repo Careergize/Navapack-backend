@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404
@@ -24,7 +24,8 @@ def material_data(m):
 def movement_data(m):
     return {'id': m.pk, 'materialId': m.material_id, 'materialName': m.material.name, 'category': m.material.category,
             'unit': m.material.unit, 'date': m.date.isoformat(), 'movementType': m.movement_type, 'quantity': float(m.quantity),
-            'reference': m.reference, 'remarks': m.remarks, 'sourceCategory': m.source_category}
+            'reference': m.reference, 'remarks': m.remarks, 'sourceCategory': m.source_category, 'bagCount': m.bag_count,
+            'kgPerBag': str(m.kg_per_bag) if m.kg_per_bag is not None else None}
 
 
 def plan_data(p):
@@ -65,6 +66,8 @@ class ProcurementSnapshot(APIView):
 
 
 class MovementInput(serializers.Serializer):
+    bagCount = serializers.IntegerField(min_value=1, max_value=2147483647, required=False, allow_null=True)
+    kgPerBag = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=Decimal('0.000001'), required=False, allow_null=True)
     sourceCategory = serializers.ChoiceField(choices=['LOCAL', 'IMPORTED'], required=False, allow_null=True)
     id = serializers.UUIDField()
     materialId = serializers.CharField(max_length=100)
@@ -91,7 +94,16 @@ class RawMovementCreate(APIView):
                 raise serializers.ValidationError('Use the exact material unit and a date between its opening date and today.')
             fields = {'material_id': material.pk, 'date': v['date'], 'movement_type': v['movementType'],
                       'quantity': v['quantity'], 'reference': v['reference'], 'remarks': v['remarks'],
-                      'source_category': v.get('sourceCategory')}
+                      'source_category': v.get('sourceCategory'), 'bag_count': v.get('bagCount'), 'kg_per_bag': v.get('kgPerBag')}
+            bags, weight = fields['bag_count'], fields['kg_per_bag']
+            if bags is not None or weight is not None:
+                if bags is None or weight is None or v['movementType'] != 'IN' or material.unit.lower() != 'kg':
+                    raise serializers.ValidationError('Bag receipts require Stock IN, a kg material, bag count and kg per bag.')
+                with localcontext() as context:
+                    context.prec = 64
+                    total = bags * weight
+                if total > Decimal('99999999999999.999999') or v['quantity'] != total:
+                    raise serializers.ValidationError('Receipt quantity must equal bags multiplied by kg per bag.')
             if v['movementType'] != 'IN' and v.get('sourceCategory'):
                 raise serializers.ValidationError({'sourceCategory': 'Source category applies only to Stock IN.'})
             previous = RawMovement.objects.filter(pk=str(v['id'])).first()
