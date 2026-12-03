@@ -24,7 +24,7 @@ def material_data(m):
 def movement_data(m):
     return {'id': m.pk, 'materialId': m.material_id, 'materialName': m.material.name, 'category': m.material.category,
             'unit': m.material.unit, 'date': m.date.isoformat(), 'movementType': m.movement_type, 'quantity': float(m.quantity),
-            'reference': m.reference, 'remarks': m.remarks}
+            'reference': m.reference, 'remarks': m.remarks, 'sourceCategory': m.source_category}
 
 
 def plan_data(p):
@@ -65,6 +65,7 @@ class ProcurementSnapshot(APIView):
 
 
 class MovementInput(serializers.Serializer):
+    sourceCategory = serializers.ChoiceField(choices=['LOCAL', 'IMPORTED'], required=False, allow_null=True)
     id = serializers.UUIDField()
     materialId = serializers.CharField(max_length=100)
     unit = serializers.CharField(max_length=30)
@@ -89,7 +90,10 @@ class RawMovementCreate(APIView):
             if v['unit'] != material.unit or v['date'] < material.opening_date or v['date'] > timezone.localdate():
                 raise serializers.ValidationError('Use the exact material unit and a date between its opening date and today.')
             fields = {'material_id': material.pk, 'date': v['date'], 'movement_type': v['movementType'],
-                      'quantity': v['quantity'], 'reference': v['reference'], 'remarks': v['remarks']}
+                      'quantity': v['quantity'], 'reference': v['reference'], 'remarks': v['remarks'],
+                      'source_category': v.get('sourceCategory')}
+            if v['movementType'] != 'IN' and v.get('sourceCategory'):
+                raise serializers.ValidationError({'sourceCategory': 'Source category applies only to Stock IN.'})
             previous = RawMovement.objects.filter(pk=str(v['id'])).first()
             if previous:
                 if any(getattr(previous, k) != value for k, value in fields.items()):

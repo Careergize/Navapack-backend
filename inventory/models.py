@@ -24,6 +24,7 @@ class RawMaterial(models.Model):
 
 
 class RawMovement(models.Model):
+    source_category = models.CharField(max_length=8, choices=[('LOCAL', 'Local'), ('IMPORTED', 'Imported')], null=True, blank=True)
     # Stable client request UUID, or the original reference ledger ID.
     id = models.CharField(primary_key=True, max_length=100)
     material = models.ForeignKey(RawMaterial, on_delete=models.PROTECT, related_name='movements')

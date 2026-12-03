@@ -88,3 +88,5 @@ forward/reverse migration of existing saved deliveries. Frontend procurement/inv
 regressions also pass. Local verification uses the configured SQLite development
 database; PostgreSQL concurrency has not been exercised. Backend QC decision persistence
 remains separate from this physical inventory and procurement scope.
+
+Raw-material Stock IN supports Local / Imported source categories, separate from material family. Apply inventory migration 0023 before deploying the frontend. Historical receipts retain an unrecorded source. Raw-material entry loads active unit codes from Masters → Units; quantities retain the selected material’s exact inventory unit.

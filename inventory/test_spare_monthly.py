@@ -102,6 +102,25 @@ class SpareMonthlyTests(TestCase):
         response = self.client.get('/api/erp/spares/', {'available_only': 'true', 'is_active': 'true'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['count'], 1)
+
         self.assertEqual(response.data['results'][0]['id'], str(self.item.pk))
         response = self.client.get('/api/erp/spares/', {'available_only': 'true', 'search': 'MONTH-SP-01'})
         self.assertEqual(response.data['count'], 1)
+
+    def test_receipts_issues_table_balances_and_monthly_carry_forward(self):
+        created = self.client.post('/api/erp/spares/', {'creation_request_id': str(uuid4()), 'code': 'LIVE-SP-01', 'name': 'Live balance spare', 'category': 'LOCAL', 'unit': 'Each', 'quantity': '100', 'quantity_date': '2026-11-01'}, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        item_id = created.data['id']
+        for direction, quantity, day, expected in [('IN', '20', '2026-11-10', '120'), ('OUT', '5', '2026-11-20', '115')]:
+            response = self.client.post(f'/api/erp/spares/{item_id}/movements/', {'request_id': str(uuid4()), 'movement_type': direction, 'quantity': quantity, 'unit': 'Each', 'date': day}, format='json')
+            self.assertEqual(response.status_code, 201, response.data)
+            stock = self.client.get(f'/api/erp/spares/{item_id}/').data['stock']
+            self.assertEqual(Decimal(stock['current_stock']), Decimal(expected))
+        listed = self.client.get('/api/erp/spares/', {'search': 'LIVE-SP-01'}).data['results'][0]['stock']
+        self.assertEqual([Decimal(listed[k]) for k in ('opening_stock', 'stock_in', 'stock_out', 'current_stock')], [100, 20, 5, 115])
+        history = self.client.get(f'/api/erp/spares/{item_id}/movements/').data['results']
+        self.assertEqual({(r['movement_type'], Decimal(r['quantity']), r['date']) for r in history}, {('IN', Decimal('100'), '2026-11-01'), ('IN', Decimal('20'), '2026-11-10'), ('OUT', Decimal('5'), '2026-11-20')})
+        november = self.report('2026-11', search='LIVE-SP-01').data['rows'][0]
+        december = self.report('2026-12', search='LIVE-SP-01').data['rows'][0]
+        self.assertEqual(Decimal(november['closing_quantity']), 115)
+        self.assertEqual(december['opening_quantity'], november['closing_quantity'])

@@ -19,6 +19,22 @@ class InventoryTests(APITestCase):
         self.plan = {'expected_version': 0, 'monthly': 78, 'days': 26, 'lead': 75, 'comment': 'Saved plan',
                      'deliveries': [{'id': str(uuid4()), 'supplier': 'Supplier', 'date': timezone.localdate().isoformat(), 'quantity': 25}]}
 
+    def test_receipt_source_category_persists_and_retries_are_checked(self):
+        for source in ['LOCAL', 'IMPORTED']:
+            entry = {**self.entry, 'id': str(uuid4()), 'movementType': 'IN', 'sourceCategory': source}
+            response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data['sourceCategory'], source)
+            self.assertEqual(RawMovement.objects.get(pk=entry['id']).source_category, source)
+            self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', entry, format='json').status_code, 200)
+            changed = {**entry, 'sourceCategory': 'IMPORTED' if source == 'LOCAL' else 'LOCAL'}
+            self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', changed, format='json').status_code, 409)
+            rows = self.client.get('/api/erp/raw-inventory/').data['movements']
+            self.assertEqual(next(row for row in rows if row['id'] == entry['id'])['sourceCategory'], source)
+        invalid = {**self.entry, 'id': str(uuid4()), 'movementType': 'IN', 'sourceCategory': 'OTHER'}
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', invalid, format='json').status_code, 400)
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', {**self.entry, 'sourceCategory': 'LOCAL'}, format='json').status_code, 400)
+
     def test_post_and_reload_from_another_session(self):
         response = self.client.post('/api/erp/raw-inventory/movements/', self.entry, format='json')
         self.assertEqual(response.status_code, 201, response.data)
