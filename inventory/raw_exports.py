@@ -1,0 +1,170 @@
+"""Raw inventory exports; quantities retain their original units and unknown balances."""
+import csv
+import json
+from calendar import monthrange
+from datetime import date
+from decimal import Decimal
+from io import BytesIO, StringIO
+from xml.sax.saxutils import escape
+from django.http import HttpResponse
+from django.utils import timezone
+from rest_framework import permissions, serializers
+from rest_framework.views import APIView
+from .models import RawMaterial
+from .views import require
+
+
+def report_data(params):
+    view = params.get('view', 'levels')
+    if view not in ('levels', 'movements', 'report'):
+        raise serializers.ValidationError('Invalid raw material view.')
+    direction = params.get('movement_type', 'all')
+    if direction not in ('all', 'IN', 'OUT'):
+        raise serializers.ValidationError('Invalid movement type.')
+    try:
+        ids = json.loads(params.get('material_ids', '[]'))
+        if not isinstance(ids, list) or any(not isinstance(value, str) for value in ids):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise serializers.ValidationError('Invalid material selection.')
+    start = end = None
+    if view == 'report':
+        try:
+            month = params.get('month', '')
+            start = date.fromisoformat(month + '-01')
+            if start.strftime('%Y-%m') != month:
+                raise ValueError()
+            end = start.replace(day=monthrange(start.year, start.month)[1])
+        except (ValueError, TypeError):
+            raise serializers.ValidationError('Use YYYY-MM for the reporting month.')
+    items = RawMaterial.objects.filter(pk__in=ids).prefetch_related('movements').order_by('name', 'id')
+    if view == 'movements':
+        headers = ['Date', 'Material / Grade', 'Category', 'Source category', 'Type', 'Quantity', 'Unit', 'Reference', 'Remarks']
+        records = [(m, item) for item in items for m in item.movements.all() if direction == 'all' or m.movement_type == direction]
+        records.sort(key=lambda pair: (pair[0].date, pair[0].pk), reverse=True)
+        rows = [[m.date, item.name, item.get_category_display(), m.get_source_category_display() if m.source_category else 'Not recorded', m.movement_type, m.quantity, item.unit, m.reference, m.remarks] for m, item in records]
+    else:
+        headers = ['Material / Grade', 'Family', 'Opening date', 'Unit', 'Opening stock', 'Stock IN', 'Stock OUT', 'Closing stock' if start else 'Current stock', 'Status']
+        rows = []
+        for item in items:
+            movements = list(item.movements.all())
+            applicable = [m for m in movements if not start or start <= m.date <= end]
+            incoming = sum((m.quantity for m in applicable if m.movement_type == 'IN'), Decimal(0))
+            outgoing = sum((m.quantity for m in applicable if m.movement_type == 'OUT'), Decimal(0))
+            opening = item.opening_stock
+            if opening is not None and start:
+                opening = None if start < item.opening_date else opening + sum((m.quantity if m.movement_type == 'IN' else -m.quantity for m in movements if m.date < start), Decimal(0))
+            closing = None if opening is None else opening + incoming - outgoing
+            status = 'Not recorded' if closing is None else 'Negative balance' if closing < 0 else 'Out of stock' if closing == 0 else 'Below minimum' if item.min_level is not None and closing < item.min_level else 'Stock in Hand'
+            rows.append([item.name, item.family, item.opening_date, item.unit, opening, incoming, outgoing, closing, status])
+    title = 'Raw Materials - ' + {'levels': 'Stock Levels', 'movements': 'Movements', 'report': 'Monthly Report'}[view]
+    period = f'Period: {start.isoformat()} to {end.isoformat()}' if start else f'All recorded dates. Exported: {timezone.localdate().isoformat()}'
+    return title, period, headers, rows
+
+
+def csv_bytes(data):
+    title, period, headers, rows = data
+    output = StringIO(newline='')
+    writer = csv.writer(output)
+    def cell(value):
+        if value is None:
+            return ''
+        if isinstance(value, date):
+            return value.isoformat()
+        if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+            return "'" + value
+        return value
+    writer.writerow([title])
+    writer.writerow([period])
+    writer.writerow(['Quantities retain their individual units. Unknown balances are blank.'])
+    writer.writerow(headers)
+    writer.writerows([[cell(value) for value in row] for row in rows])
+    return output.getvalue().encode('utf-8-sig')
+
+
+def excel_bytes(data):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    title, period, headers, rows = data
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'Raw Materials'
+    sheet.append([title])
+    sheet.append([period])
+    sheet.append(['Current view and filters. Unknown balances remain blank. Quantities retain their individual units.'])
+    sheet.append(headers)
+    for row in rows:
+        sheet.append(row)
+    for cells in sheet:
+        for cell in cells:
+            cell.alignment = Alignment(vertical='top', wrap_text=True)
+            if isinstance(cell.value, str):
+                cell.data_type = 's'
+            elif isinstance(cell.value, date):
+                cell.number_format = 'dd-mmm-yyyy'
+            elif isinstance(cell.value, (Decimal, int, float)):
+                cell.number_format = '#,##0.00####'
+    for cell in sheet[4]:
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='19354D')
+    for col, heading in enumerate(headers, 1):
+        sheet.column_dimensions[get_column_letter(col)].width = 34 if heading in ('Material / Grade', 'Remarks') else 22
+    sheet.freeze_panes = 'B5'
+    sheet.auto_filter.ref = f'A4:{get_column_letter(len(headers))}{sheet.max_row}'
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def pdf_bytes(data):
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle
+    title, period, headers, rows = data
+    output = BytesIO()
+    styles = getSampleStyleSheet()
+    cell_style = ParagraphStyle('InventoryCell', parent=styles['BodyText'], fontSize=7, leading=9, wordWrap='CJK')
+    head_style = ParagraphStyle('InventoryHeader', parent=cell_style, textColor=colors.white, fontName='Helvetica-Bold')
+    def display(value):
+        if value is None:
+            return 'Not recorded'
+        if isinstance(value, date):
+            return value.isoformat()
+        if isinstance(value, Decimal):
+            return format(value, 'f').rstrip('0').rstrip('.') if '.' in format(value, 'f') else str(value)
+        return str(value)
+    widths = [64, 136, 75, 65, 38, 65, 34, 90, 203] if headers[0] == 'Date' else [165, 100, 68, 34, 70, 65, 65, 70, 133]
+    # Fit to the printable landscape A4 width.
+    widths = [w * (landscape(A4)[0] - 48) / sum(widths) for w in widths]
+    cells = [[Paragraph(escape(h), head_style) for h in headers]]
+    cells += [[Paragraph(escape(display(value)), cell_style) for value in row] for row in rows]
+    if not rows:
+        cells.append([Paragraph('No matching records.', cell_style)] + [''] * (len(headers) - 1))
+    table = LongTable(cells, colWidths=widths, repeatRows=1, hAlign='LEFT')
+    table.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#19354D')), ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F1F5F9')]), ('GRID', (0, 0), (-1, -1), .25, colors.HexColor('#CBD5E1')), ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6)]))
+    story = [Paragraph(escape(title), styles['Heading1']), Paragraph(escape(period), styles['BodyText']), Paragraph('Current view and filters. Quantities retain their individual units. Unknown balances are not zero.', styles['BodyText']), Spacer(1, 12), table]
+    def footer(canvas, doc):
+        canvas.setFont('Helvetica', 8)
+        canvas.drawString(24, 15, f'Raw Materials | Page {doc.page}')
+    SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=24, rightMargin=24, topMargin=24, bottomMargin=30).build(story, onFirstPage=footer, onLaterPages=footer)
+    return output.getvalue()
+
+
+class RawInventoryExport(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        require(request.user, 'view_rawmaterial')
+        require(request.user, 'view_rawmovement')
+        export = request.query_params.get('export')
+        if export not in ('xlsx', 'csv', 'pdf'):
+            raise serializers.ValidationError('Choose xlsx, csv or pdf.')
+        data = report_data(request.query_params)
+        payload = {'xlsx': excel_bytes, 'csv': csv_bytes, 'pdf': pdf_bytes}[export](data)
+        content_type = {'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'csv': 'text/csv; charset=utf-8', 'pdf': 'application/pdf'}[export]
+        response = HttpResponse(payload, content_type=content_type)
+        suffix = request.query_params.get('month', '') if request.query_params.get('view') == 'report' else timezone.localdate().isoformat()
+        response['Content-Disposition'] = f'attachment; filename="raw-materials-{request.query_params.get("view", "levels")}-{suffix}.{export}"'
+        return response

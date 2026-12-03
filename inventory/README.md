@@ -90,3 +90,7 @@ database; PostgreSQL concurrency has not been exercised. Backend QC decision per
 remains separate from this physical inventory and procurement scope.
 
 Raw-material Stock IN supports Local / Imported source categories, separate from material family. Apply inventory migration 0023 before deploying the frontend. Historical receipts retain an unrecorded source. Raw-material entry loads active unit codes from Masters → Units; quantities retain the selected material’s exact inventory unit.
+
+Raw Materials exports the current Stock Levels, Movements, or Monthly Report view and material filters to native Excel and PDF through GET /api/erp/raw-inventory/export/. Exports include opening or movement dates and the monthly date range. Existing inventory read permissions apply; unknown balances remain blank in Excel and labelled in PDF. No schema migration is needed for exports.
+
+The Raw Materials Monthly Report offers CSV and PDF downloads. CSV includes the selected month/date range, opening dates, exact decimal quantities and blank unknown balances, with formula-like text escaped for Excel. Stock Levels and Movements keep Excel/PDF downloads.
