@@ -119,3 +119,28 @@ class RecycledMaterialTests(APITestCase):
             self.assertIn('Supplier A', sheet)
         for supplier in ['x' * 201, '\x00', 123]:
             self.assertEqual(self.save([{**updated, 'supplier': supplier}], 3).status_code, 400)
+
+    def test_mixed_bag_weights_and_monthly_options_preserve_history(self):
+        rates_key = 'recycled-material-rates'
+        rate = dict(id='rate40', month='2026-07', material=self.row['material'], kgPerBag='40', pricePerKg='3200', currency='UGX')
+        other = {**rate, 'id': 'rate25', 'kgPerBag': '25'}
+        self.assertEqual(self.save([rate, other], key=rates_key).status_code, 200)
+        rows = [self.row, {**self.row, 'id': 'small', 'bags': '2', 'kgPerBag': '25'}]
+        self.assertEqual(self.save(rows).status_code, 200)
+        data = self.report().data
+        self.assertEqual(data['kg'], '610')
+        self.assertEqual(data['bags'], '16')
+        self.assertEqual(data['totals'], {'UGX': '1952000.00'})
+        self.assertEqual({r['kgPerBag'] for r in data['summary']}, {'25', '40'})
+        self.assertEqual(self.save([{**rate, 'kgPerBag': '50', 'pricePerKg': '4000'}, other], 1, key=rates_key).status_code, 200)
+        self.assertEqual(self.report().data, data)
+        from .recycled_materials import tables
+        sheets = dict(tables(data))
+        self.assertEqual(sheets['Bag Entries'][1][4], 'kg/bag')
+        self.assertEqual(str(sheets['Bag Entries'][3][4]), '25')
+        for weight in ['0', '-1', 'NaN', '0.0001']:
+            self.assertEqual(self.save([{**self.row, 'kgPerBag': weight}], 1).status_code, 400)
+            self.assertEqual(self.save([{**rate, 'kgPerBag': weight}], 2, key=rates_key).status_code, 400)
+        self.assertEqual(self.save([rate, {**rate, 'id': 'duplicate'}], 2, key=rates_key).status_code, 400)
+        self.client.force_authenticate(self.manager)
+        self.assertEqual(self.save([rate], 2, key=rates_key).status_code, 403)

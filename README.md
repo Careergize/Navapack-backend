@@ -138,3 +138,10 @@ Example POST payload:
   "active": true
 }
 ```
+
+Recycling Module 2 supports **Bag options & monthly rates**: configure multiple
+kg-per-bag sizes and per-kg prices by material, month and currency. Selecting an
+option copies its weight and price into a bag entry; later option edits do not
+reprice saved entries. Entries without a saved bag weight retain the original
+40 kg default. Reports and Excel separate bag sizes and sum actual entry weights.
+This uses versioned shared entries and requires no database migration.
