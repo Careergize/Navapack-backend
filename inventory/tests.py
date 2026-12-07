@@ -94,6 +94,24 @@ class InventoryTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(RawMovement.objects.get(pk=entry['id']).quantity, Decimal('0.3'))
 
+    def test_manual_stock_out_can_use_pending_and_rejected_qc_receipts(self):
+        from erp.models import SharedEntry
+        self.material.opening_stock = 0
+        self.material.save()
+        for status in ['pending', 'rejected']:
+            receipt = RawMovement.objects.create(id=str(uuid4()), material=self.material, date=timezone.localdate(), movement_type='IN', quantity=25)
+            state = {'inspections': [] if status == 'pending' else [{'id': 'rejected-inspection', 'subject': {'kind': 'raw', 'receiptId': receipt.pk}, 'status': 'Failed'}], 'releases': []}
+            quality, _ = SharedEntry.objects.update_or_create(key='quality-state', defaults={'content': state, 'updated_by': self.user})
+            entry = {**self.entry, 'id': str(uuid4()), 'quantity': 25, **({'bagCount': 1, 'kgPerBag': '25'} if status == 'rejected' else {})}
+            response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', entry, format='json').status_code, 200)
+            quality.refresh_from_db()
+            self.assertEqual(quality.content, state)
+        self.assertEqual(RawMovement.objects.filter(material=self.material, movement_type='OUT').count(), 2)
+        overdraw = self.client.post('/api/erp/raw-inventory/movements/', {**self.entry, 'id': str(uuid4()), 'quantity': 1}, format='json')
+        self.assertEqual(overdraw.status_code, 400)
+
     def test_post_and_reload_from_another_session(self):
         response = self.client.post('/api/erp/raw-inventory/movements/', self.entry, format='json')
         self.assertEqual(response.status_code, 201, response.data)
