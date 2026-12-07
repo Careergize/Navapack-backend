@@ -103,3 +103,19 @@ class RecycledMaterialTests(APITestCase):
         self.operator.save()
         self.client.force_authenticate(self.operator)
         self.assertEqual(self.report().status_code, 403)
+
+    def test_supplier_save_correction_export_and_legacy_entries(self):
+        self.assertEqual(self.save([self.row]).status_code, 200)
+        self.assertEqual(self.report().data['entries'][0]['supplier'], '')
+        # Adding an empty supplier to an older entry is not a correction.
+        self.assertEqual(self.save([{**self.row, 'supplier': ''}], 1).status_code, 200)
+        updated = {**self.row, 'supplier': 'Supplier A'}
+        self.assertEqual(self.save([updated], 2).status_code, 400)
+        updated['correctionReason'] = 'Add supplier'
+        self.assertEqual(self.save([updated], 2).status_code, 200)
+        self.assertEqual(self.report().data['entries'][0]['supplier'], 'Supplier A')
+        with ZipFile(BytesIO(self.report(export='xlsx').content)) as archive:
+            sheet = archive.read('xl/worksheets/sheet2.xml').decode()
+            self.assertIn('Supplier A', sheet)
+        for supplier in ['x' * 201, '\x00', 123]:
+            self.assertEqual(self.save([{**updated, 'supplier': supplier}], 3).status_code, 400)

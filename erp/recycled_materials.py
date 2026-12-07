@@ -50,8 +50,10 @@ def validate_entries(content, previous):
     required = {'id', 'date', 'material', 'bags', 'pricePerKg', 'currency', 'notes', 'status', 'correctionReason'}
     ids = set()
     for row in content:
-        if set(row) != required or not all(isinstance(v, str) for v in row.values()):
+        if set(row) not in (required, required | {'supplier'}) or not all(isinstance(v, str) for v in row.values()):
             raise serializers.ValidationError('Complete the bag entry fields using text and decimal values.')
+        if len(row.get('supplier', '')) > 200:
+            raise serializers.ValidationError('Supplier maximum 200 characters.')
         if any(re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', v) for v in row.values()):
             raise serializers.ValidationError('Remove unsupported control characters.')
         if not row['id'] or len(row['id']) > 80 or row['id'] in ids:
@@ -73,7 +75,7 @@ def validate_entries(content, previous):
     for key, row in old.items():
         if key not in current:
             raise serializers.ValidationError('Entries cannot be deleted; void with a reason.')
-        if current[key] != row:
+        if {**current[key], 'supplier': current[key].get('supplier', '')} != {**row, 'supplier': row.get('supplier', '')}:
             if row['status'] == 'Voided':
                 raise serializers.ValidationError('Voided entries cannot be changed.')
             if not current[key]['correctionReason'].strip():
@@ -85,7 +87,7 @@ def validate_entries(content, previous):
 
 def calculated(row):
     kg = Decimal(row['bags']) * KG_PER_BAG
-    return {**row, 'kg': str(kg), 'amount': str((kg * Decimal(row['pricePerKg'])).quantize(Decimal('.01'), rounding=ROUND_HALF_UP))}
+    return {**row, 'supplier': row.get('supplier', ''), 'kg': str(kg), 'amount': str((kg * Decimal(row['pricePerKg'])).quantize(Decimal('.01'), rounding=ROUND_HALF_UP))}
 
 
 def report(month):
@@ -122,8 +124,8 @@ def report(month):
 def tables(data):
     summary = [['Recycled materials — ' + data['month']], ['Material', 'Currency', 'Price/kg', *data['days'], 'Total bags', 'Total kg', 'Total amount']]
     summary += [[r['material'], r['currency'], Decimal(r['pricePerKg']), *[Decimal(r['daily'].get(d, '0')) for d in data['days']], Decimal(r['bags']), Decimal(r['kg']), Decimal(r['amount'])] for r in data['summary']]
-    detail = [['Recycled material entries — ' + data['month']], ['Date', 'Material', 'Bags', 'kg/bag', 'Total kg', 'Price/kg', 'Currency', 'Amount', 'Status', 'Notes', 'Correction / void reason', 'Record ID']]
-    detail += [[r['date'], r['material'], Decimal(r['bags']), KG_PER_BAG, Decimal(r['kg']), Decimal(r['pricePerKg']), r['currency'], Decimal(r['amount']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries']]
+    detail = [['Recycled material entries — ' + data['month']], ['Date', 'Material', 'Supplier', 'Bags', 'kg/bag', 'Total kg', 'Price/kg', 'Currency', 'Amount', 'Status', 'Notes', 'Correction / void reason', 'Record ID']]
+    detail += [[r['date'], r['material'], r['supplier'], Decimal(r['bags']), KG_PER_BAG, Decimal(r['kg']), Decimal(r['pricePerKg']), r['currency'], Decimal(r['amount']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries']]
     totals = [['Monthly totals — ' + data['month']], ['Total bags', 'Total kg'], [Decimal(data['bags']), Decimal(data['kg'])], ['Currency', 'Total amount']]
     totals += [[c, Decimal(v)] for c, v in data['totals'].items()]
     return [('Daily Bags', summary), ('Bag Entries', detail), ('Monthly Totals', totals)]
