@@ -28,6 +28,7 @@ SCOPES = {
     'labour-job-options': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'recycled-material-entries': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'recycled-material-catalog': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
+    'recycled-material-rates': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'recycling-materials': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'recycling-purchases': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'quality-state': (ALL, QC | {'production_manager'}, dict),
@@ -97,6 +98,9 @@ def validate_content(key, content, previous, user):
     if key == 'recycled-material-entries':
         from .recycled_materials import validate_entries
         validate_entries(content, previous)
+    if key == 'recycled-material-rates':
+        from .recycled_materials import validate_rates
+        validate_rates(content, previous)
     if key == 'recycled-material-catalog':
         from .recycled_materials import validate_catalog
         validate_catalog(content, previous)
