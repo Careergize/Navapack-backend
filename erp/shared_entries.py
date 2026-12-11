@@ -112,6 +112,8 @@ def validate_content(key, content, previous, user):
             for field in ('batchKg', 'wastePercent', 'printingKg', 'overheadKg', 'ledKg', 'salesVatPercent'):
                 if not valid_number(record.get(field), positive=field == 'batchKg'):
                     raise serializers.ValidationError(f'Enter a valid {field}.')
+            if record['batchKg'] != 100:
+                raise serializers.ValidationError('Product pricing uses a normalized 100 kg mix.')
             margins = record.get('margins')
             if not isinstance(margins, list) or not 1 <= len(margins) <= 100 or any(not valid_number(value) for value in margins):
                 raise serializers.ValidationError('Enter between 1 and 100 nonnegative margin percentages.')
