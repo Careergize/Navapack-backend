@@ -96,6 +96,18 @@ class SharedEntryTests(APITestCase):
         self.admin.is_active = False; self.admin.save()
         self.assertEqual(self.save().status_code, 403)
 
+    def test_rm_prices_validation_and_permissions(self):
+        row = {'id': 'rm1', 'label': 'Material grade', 'bagPrice': 1180, 'bagWeight': 25}
+        self.client.force_authenticate(self.accounts)
+        self.assertEqual(self.save('rm-prices', [row]).status_code, 200)
+        for change in ({'bagWeight': 0}, {'bagWeight': -1}, {'bagPrice': -1}, {'label': ''}, {'bagWeight': True}):
+            self.assertEqual(self.save('rm-prices', [{**row, **change}], version=1).status_code, 400)
+        self.assertEqual(self.save('rm-prices', [row, row], version=1).status_code, 400)
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('rm-prices', [row], version=1).status_code, 403)
+        result = self.client.get('/api/erp/shared-entries/').data
+        self.assertEqual(next(entry for entry in result['entries'] if entry['key'] == 'rm-prices')['content'], [row])
+
     def test_currency_rate_append_only_and_validation(self):
         self.client.force_authenticate(self.accounts)
         rate = {'id': 'fx1', 'date': '2026-10-25', 'currency': 'USD', 'rate': 3700}
