@@ -41,6 +41,7 @@ SCOPES = {
     'import-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'costing-mixing': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'product-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
+    'production-level-rates': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'exchange-rates': (ALL, {'admin', 'accounts'}, list),
@@ -86,6 +87,13 @@ def validate_content(key, content, previous, user):
         raise serializers.ValidationError('Invalid record structure.')
     if isinstance(content, list) and (len(content) > 10000 or any(not isinstance(row, dict) for row in content)):
         raise serializers.ValidationError('Records must be a list of objects (maximum 10,000).')
+    if key == 'production-level-rates':
+        import math
+        fields = {'extruder', 'printing', 'slitting', 'bagMaking'}
+        if set(content) != fields or any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 for value in content.values()):
+            raise serializers.ValidationError('Enter nonnegative rates for all four production levels.')
+        if not math.isfinite(sum(content.values())):
+            raise serializers.ValidationError('Production level total exceeds calculation limits.')
     if key == 'product-prices':
         import math
         def valid_number(value, positive=False):
@@ -126,6 +134,10 @@ def validate_content(key, content, previous, user):
             ids.add(mix['id'])
             if not isinstance(mix.get('product'), str) or not mix['product'].strip() or not isinstance(mix.get('colour'), str):
                 raise serializers.ValidationError('Enter a product name and valid colour.')
+            if 'levelIds' in mix:
+                levels = mix['levelIds']
+                if not isinstance(levels, list) or not 1 <= len(levels) <= 4 or any(not isinstance(level, str) or level not in {'extruder', 'printing', 'slitting', 'bagMaking'} for level in levels) or len(set(levels)) != len(levels):
+                    raise serializers.ValidationError('Select unique production levels from the four saved levels.')
             lines = mix.get('lines')
             if not isinstance(lines, list) or not 1 <= len(lines) <= 1000:
                 raise serializers.ValidationError('Enter between 1 and 1,000 materials per product.')

@@ -96,6 +96,20 @@ class SharedEntryTests(APITestCase):
         self.admin.is_active = False; self.admin.save()
         self.assertEqual(self.save().status_code, 403)
 
+    def test_production_level_rates_and_per_product_selections(self):
+        self.client.force_authenticate(self.accounts)
+        rates = {'extruder': 1800, 'printing': 500, 'slitting': 500, 'bagMaking': 500}
+        self.assertEqual(self.save('production-level-rates', rates).status_code, 200)
+        self.assertEqual(self.save('production-level-rates', {**rates, 'extruder': -1}, version=1).status_code, 400)
+        mix = {'id': 'm1', 'product': 'Bag', 'colour': '', 'levelIds': ['extruder', 'bagMaking'], 'lines': [{'id': 'a', 'item': 'Material', 'kg': 100, 'actualKg': None}]}
+        self.assertEqual(self.save('costing-mixing', [mix]).status_code, 200)
+        for levels in ([], ['unknown'], ['extruder', 'extruder']):
+            self.assertEqual(self.save('costing-mixing', [{**mix, 'levelIds': levels}], version=1).status_code, 400)
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('production-level-rates', rates, version=1).status_code, 403)
+        entries = self.client.get('/api/erp/shared-entries/').data['entries']
+        self.assertEqual(next(row for row in entries if row['key'] == 'costing-mixing')['content'][0]['levelIds'], ['extruder', 'bagMaking'])
+
     def test_product_prices_require_saved_mix_and_valid_costs(self):
         self.client.force_authenticate(self.accounts)
         record = {'id': 'price1', 'mixId': 'mix1', 'lines': [{'id': 'a', 'item': 'Material', 'priceKg': 3000, 'vatKg': 0}], 'batchKg': 100, 'wastePercent': 12, 'printingKg': 0, 'overheadKg': 2700, 'ledKg': 322, 'salesVatPercent': 18, 'margins': [5, 10, 20]}
