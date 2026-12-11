@@ -112,12 +112,12 @@ class SharedEntryTests(APITestCase):
 
     def test_product_prices_require_saved_mix_and_valid_costs(self):
         self.client.force_authenticate(self.accounts)
-        record = {'id': 'price1', 'mixId': 'mix1', 'lines': [{'id': 'a', 'item': 'Material', 'priceKg': 3000, 'vatKg': 0}], 'batchKg': 100, 'wastePercent': 12, 'printingKg': 0, 'overheadKg': 2700, 'ledKg': 322, 'salesVatPercent': 18, 'margins': [5, 10, 20]}
+        record = {'id': 'price1', 'mixId': 'mix1', 'lines': [{'id': 'a', 'item': 'Material', 'priceKg': 3000, 'vatKg': 0}], 'batchKg': 100, 'wastePercent': 12, 'printingKg': 0, 'overheadKg': 2700, 'ohDeduction': 100, 'ledKg': 322, 'salesVatPercent': 18, 'margins': [5, 10, 20]}
         self.assertEqual(self.save('product-prices', [record]).status_code, 400)
         mix = {'id': 'mix1', 'product': 'Bag', 'colour': 'Black', 'lines': [{'id': 'a', 'item': 'Material', 'kg': 100, 'actualKg': None}]}
         self.assertEqual(self.save('costing-mixing', [mix]).status_code, 200)
         self.assertEqual(self.save('product-prices', [record]).status_code, 200)
-        for change in ({'batchKg': 0}, {'overheadKg': -1}, {'margins': []}, {'mixId': 'missing'}, {'lines': []}):
+        for change in ({'ohDeduction': -1}, {'batchKg': 0}, {'overheadKg': -1}, {'margins': []}, {'mixId': 'missing'}, {'lines': []}):
             self.assertEqual(self.save('product-prices', [{**record, **change}], version=1).status_code, 400)
         self.client.force_authenticate(self.store)
         self.assertEqual(self.save('product-prices', [record], version=1).status_code, 403)
