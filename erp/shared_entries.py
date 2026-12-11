@@ -37,6 +37,8 @@ SCOPES = {
     'quality-areas': (ALL, {'admin'}, list),
     'costing-estimates': (COMMERCIAL, COMMERCIAL - {'project_manager'}, list),
     'costing-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
+    'import-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
+    'import-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'rm-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'exchange-rates': (ALL, {'admin', 'accounts'}, list),
@@ -82,6 +84,29 @@ def validate_content(key, content, previous, user):
         raise serializers.ValidationError('Invalid record structure.')
     if isinstance(content, list) and (len(content) > 10000 or any(not isinstance(row, dict) for row in content)):
         raise serializers.ValidationError('Records must be a list of objects (maximum 10,000).')
+    if key in {'import-price-settings', 'import-prices'}:
+        import math
+        def number(row, field, positive=False):
+            value = row.get(field)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (positive and value == 0):
+                raise serializers.ValidationError(f'Enter a valid {field}.')
+        if key == 'import-price-settings':
+            for field in ('exchangeRate', 'bagWeight', 'transportWeightKg'):
+                number(content, field, positive=True)
+            for field in ('iflPercent', 'exciseUsdPerMT', 'transportUsd', 'offloadingUgxPerBag'):
+                number(content, field)
+            if content.get('bagPriceBasis') not in ('landed', 'cfr'):
+                raise serializers.ValidationError('Select a bag price basis.')
+        else:
+            ids = set()
+            for row in content:
+                if not isinstance(row.get('id'), str) or not row['id'].strip() or row['id'] in ids:
+                    raise serializers.ValidationError('Import item IDs must be unique and nonempty.')
+                ids.add(row['id'])
+                if not isinstance(row.get('description'), str) or not row['description'].strip():
+                    raise serializers.ValidationError('Enter an item description.')
+                number(row, 'quantityMT', positive=True)
+                number(row, 'usdPerMT')
     if key == 'rm-price-settings':
         import math
         value = content.get('bagWeight')

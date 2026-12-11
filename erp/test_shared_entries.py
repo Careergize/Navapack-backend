@@ -96,6 +96,32 @@ class SharedEntryTests(APITestCase):
         self.admin.is_active = False; self.admin.save()
         self.assertEqual(self.save().status_code, 403)
 
+    def test_import_prices_settings_and_permissions(self):
+        self.client.force_authenticate(self.accounts)
+        settings = {'exchangeRate': 4600, 'bagWeight': 25, 'iflPercent': 2.5, 'exciseUsdPerMT': 70, 'transportUsd': 3900, 'transportWeightKg': 25500, 'offloadingUgxPerBag': 200, 'bagPriceBasis': 'landed'}
+        self.assertEqual(self.save('import-price-settings', settings).status_code, 200)
+        for change in ({'exchangeRate': 0}, {'bagWeight': 0}, {'transportWeightKg': 0}, {'iflPercent': -1}, {'bagPriceBasis': 'invalid'}):
+            self.assertEqual(self.save('import-price-settings', {**settings, **change}, version=1).status_code, 400)
+        row = {'id': 'imp1', 'description': 'LLDPE 118WJ-SABIC', 'quantityMT': 24.75, 'usdPerMT': 1180}
+        self.assertEqual(self.save('import-prices', [row]).status_code, 200)
+        self.assertEqual(self.save('import-prices', [{**row, 'quantityMT': 0}], version=1).status_code, 400)
+        self.assertEqual(self.save('import-prices', [row, row], version=1).status_code, 400)
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('import-prices', [row], version=1).status_code, 403)
+        self.assertEqual(self.save('import-price-settings', settings, version=1).status_code, 403)
+        self.assertIn('import-prices', self.client.get('/api/erp/shared-entries/').data['readable'])
+
+    def test_rm_bag_weight_setting(self):
+        self.client.force_authenticate(self.accounts)
+        self.assertEqual(self.save('rm-price-settings', {'bagWeight': 25}).status_code, 200)
+        for value in (0, -1, True, '25', None):
+            self.assertEqual(self.save('rm-price-settings', {'bagWeight': value}, version=1).status_code, 400)
+        self.assertEqual(self.save('rm-prices', [{'id': 'rm1', 'label': 'Grade', 'bagPrice': 1180}]).status_code, 200)
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('rm-price-settings', {'bagWeight': 50}, version=1).status_code, 403)
+        entries = self.client.get('/api/erp/shared-entries/').data['entries']
+        self.assertEqual(next(row for row in entries if row['key'] == 'rm-price-settings')['content']['bagWeight'], 25)
+
     def test_rm_prices_validation_and_permissions(self):
         row = {'id': 'rm1', 'label': 'Material grade', 'bagPrice': 1180, 'bagWeight': 25}
         self.client.force_authenticate(self.accounts)
