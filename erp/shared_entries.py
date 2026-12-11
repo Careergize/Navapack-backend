@@ -39,6 +39,7 @@ SCOPES = {
     'costing-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'import-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'import-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
+    'costing-mixing': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'rm-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'exchange-rates': (ALL, {'admin', 'accounts'}, list),
@@ -84,6 +85,33 @@ def validate_content(key, content, previous, user):
         raise serializers.ValidationError('Invalid record structure.')
     if isinstance(content, list) and (len(content) > 10000 or any(not isinstance(row, dict) for row in content)):
         raise serializers.ValidationError('Records must be a list of objects (maximum 10,000).')
+    if key == 'costing-mixing':
+        import math
+        ids = set()
+        for mix in content:
+            if not isinstance(mix.get('id'), str) or not mix['id'].strip() or mix['id'] in ids:
+                raise serializers.ValidationError('Product mixing IDs must be unique and nonempty.')
+            ids.add(mix['id'])
+            if not isinstance(mix.get('product'), str) or not mix['product'].strip() or not isinstance(mix.get('colour'), str):
+                raise serializers.ValidationError('Enter a product name and valid colour.')
+            lines = mix.get('lines')
+            if not isinstance(lines, list) or not 1 <= len(lines) <= 1000:
+                raise serializers.ValidationError('Enter between 1 and 1,000 materials per product.')
+            line_ids = set()
+            for line in lines:
+                if not isinstance(line, dict) or not isinstance(line.get('id'), str) or not line['id'].strip() or line['id'] in line_ids:
+                    raise serializers.ValidationError('Material row IDs must be unique and nonempty.')
+                line_ids.add(line['id'])
+                if not isinstance(line.get('item'), str) or not line['item'].strip():
+                    raise serializers.ValidationError('Enter a material name.')
+                for field in ('kg', 'actualKg'):
+                    value = line.get(field)
+                    if field == 'actualKg' and value is None:
+                        continue
+                    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                        raise serializers.ValidationError('Enter nonnegative kg values.')
+            if any(not math.isfinite(sum(line.get(field) or 0 for line in lines)) for field in ('kg', 'actualKg')):
+                raise serializers.ValidationError('Mixing total exceeds the calculation limit.')
     if key in {'import-price-settings', 'import-prices'}:
         import math
         def number(row, field, positive=False):

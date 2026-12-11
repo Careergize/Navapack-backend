@@ -96,6 +96,18 @@ class SharedEntryTests(APITestCase):
         self.admin.is_active = False; self.admin.save()
         self.assertEqual(self.save().status_code, 403)
 
+    def test_product_mixing_has_independent_items_and_validation(self):
+        self.client.force_authenticate(self.accounts)
+        first = {'id': 'mix1', 'product': 'Best_Carrier Bag', 'colour': 'Black', 'lines': [{'id': 'a', 'item': 'HD - RP - Jerry can / Nairobi', 'kg': 38.96, 'actualKg': 45}]}
+        second = {'id': 'mix2', 'product': 'Other product', 'colour': '', 'lines': [{'id': 'b', 'item': 'Filler', 'kg': 10, 'actualKg': None}]}
+        self.assertEqual(self.save('costing-mixing', [first, second]).status_code, 200)
+        for bad in ({**first, 'lines': []}, {**first, 'product': ''}, {**first, 'lines': [{**first['lines'][0], 'kg': -1}]}):
+            self.assertEqual(self.save('costing-mixing', [bad], version=1).status_code, 400)
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('costing-mixing', [first], version=1).status_code, 403)
+        entries = self.client.get('/api/erp/shared-entries/').data['entries']
+        self.assertEqual(next(row for row in entries if row['key'] == 'costing-mixing')['content'], [first, second])
+
     def test_import_prices_settings_and_permissions(self):
         self.client.force_authenticate(self.accounts)
         settings = {'exchangeRate': 4600, 'bagWeight': 25, 'iflPercent': 2.5, 'exciseUsdPerMT': 70, 'transportUsd': 3900, 'transportWeightKg': 25500, 'offloadingUgxPerBag': 200, 'bagPriceBasis': 'landed'}
