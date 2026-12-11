@@ -96,6 +96,20 @@ class SharedEntryTests(APITestCase):
         self.admin.is_active = False; self.admin.save()
         self.assertEqual(self.save().status_code, 403)
 
+    def test_product_prices_require_saved_mix_and_valid_costs(self):
+        self.client.force_authenticate(self.accounts)
+        record = {'id': 'price1', 'mixId': 'mix1', 'lines': [{'id': 'a', 'item': 'Material', 'priceKg': 3000, 'vatKg': 0}], 'batchKg': 100, 'wastePercent': 12, 'printingKg': 0, 'overheadKg': 2700, 'ledKg': 322, 'salesVatPercent': 18, 'margins': [5, 10, 20]}
+        self.assertEqual(self.save('product-prices', [record]).status_code, 400)
+        mix = {'id': 'mix1', 'product': 'Bag', 'colour': 'Black', 'lines': [{'id': 'a', 'item': 'Material', 'kg': 100, 'actualKg': None}]}
+        self.assertEqual(self.save('costing-mixing', [mix]).status_code, 200)
+        self.assertEqual(self.save('product-prices', [record]).status_code, 200)
+        for change in ({'batchKg': 0}, {'overheadKg': -1}, {'margins': []}, {'mixId': 'missing'}, {'lines': []}):
+            self.assertEqual(self.save('product-prices', [{**record, **change}], version=1).status_code, 400)
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('product-prices', [record], version=1).status_code, 403)
+        entries = self.client.get('/api/erp/shared-entries/').data['entries']
+        self.assertEqual(next(row for row in entries if row['key'] == 'product-prices')['content'], [record])
+
     def test_product_mixing_has_independent_items_and_validation(self):
         self.client.force_authenticate(self.accounts)
         first = {'id': 'mix1', 'product': 'Best_Carrier Bag', 'colour': 'Black', 'lines': [{'id': 'a', 'item': 'HD - RP - Jerry can / Nairobi', 'kg': 38.96, 'actualKg': 45}]}

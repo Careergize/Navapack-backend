@@ -40,6 +40,7 @@ SCOPES = {
     'import-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'import-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'costing-mixing': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
+    'product-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'rm-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'exchange-rates': (ALL, {'admin', 'accounts'}, list),
@@ -85,6 +86,37 @@ def validate_content(key, content, previous, user):
         raise serializers.ValidationError('Invalid record structure.')
     if isinstance(content, list) and (len(content) > 10000 or any(not isinstance(row, dict) for row in content)):
         raise serializers.ValidationError('Records must be a list of objects (maximum 10,000).')
+    if key == 'product-prices':
+        import math
+        def valid_number(value, positive=False):
+            return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and value >= 0 and (not positive or value > 0)
+        ids, mix_ids = set(), set()
+        stored_mixes = SharedEntry.objects.filter(key='costing-mixing').first()
+        mixes = {row['id']: row for row in stored_mixes.content} if stored_mixes else {}
+        for record in content:
+            if not isinstance(record.get('id'), str) or not record['id'].strip() or record['id'] in ids:
+                raise serializers.ValidationError('Product price IDs must be unique and nonempty.')
+            ids.add(record['id'])
+            mix_id = record.get('mixId')
+            if not isinstance(mix_id, str) or mix_id not in mixes or mix_id in mix_ids:
+                raise serializers.ValidationError('Choose a saved product mix once per pricing record.')
+            mix_ids.add(mix_id)
+            for field in ('batchKg', 'wastePercent', 'printingKg', 'overheadKg', 'ledKg', 'salesVatPercent'):
+                if not valid_number(record.get(field), positive=field == 'batchKg'):
+                    raise serializers.ValidationError(f'Enter a valid {field}.')
+            margins = record.get('margins')
+            if not isinstance(margins, list) or not 1 <= len(margins) <= 100 or any(not valid_number(value) for value in margins):
+                raise serializers.ValidationError('Enter between 1 and 100 nonnegative margin percentages.')
+            lines = record.get('lines')
+            if not isinstance(lines, list) or not 1 <= len(lines) <= 1000:
+                raise serializers.ValidationError('Enter material prices.')
+            line_ids = set()
+            for line in lines:
+                if not isinstance(line, dict) or not isinstance(line.get('id'), str) or not line['id'].strip() or line['id'] in line_ids:
+                    raise serializers.ValidationError('Material price IDs must be unique.')
+                line_ids.add(line['id'])
+                if not isinstance(line.get('item'), str) or not line['item'].strip() or not valid_number(line.get('priceKg')) or not valid_number(line.get('vatKg')):
+                    raise serializers.ValidationError('Enter material names and nonnegative price and VAT amounts.')
     if key == 'costing-mixing':
         import math
         ids = set()
