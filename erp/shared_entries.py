@@ -37,6 +37,7 @@ SCOPES = {
     'quality-areas': (ALL, {'admin'}, list),
     'costing-estimates': (COMMERCIAL, COMMERCIAL - {'project_manager'}, list),
     'costing-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
+    'rm-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'exchange-rates': (ALL, {'admin', 'accounts'}, list),
     'commercial-prospects': (COMMERCIAL, COMMERCIAL, list),
@@ -81,6 +82,11 @@ def validate_content(key, content, previous, user):
         raise serializers.ValidationError('Invalid record structure.')
     if isinstance(content, list) and (len(content) > 10000 or any(not isinstance(row, dict) for row in content)):
         raise serializers.ValidationError('Records must be a list of objects (maximum 10,000).')
+    if key == 'rm-price-settings':
+        import math
+        value = content.get('bagWeight')
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise serializers.ValidationError('Enter a bag weight greater than zero.')
     if key == 'rm-prices':
         import math
         ids = set()
@@ -90,7 +96,7 @@ def validate_content(key, content, previous, user):
             ids.add(row['id'])
             if not isinstance(row.get('label'), str) or not row['label'].strip():
                 raise serializers.ValidationError('Enter a raw material label.')
-            for field in ('bagPrice', 'bagWeight'):
+            for field in ('bagPrice', 'bagWeight') if 'bagWeight' in row else ('bagPrice',):
                 value = row.get(field)
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (field == 'bagWeight' and value == 0):
                     raise serializers.ValidationError('Enter a nonnegative bag price and a positive bag weight.')
