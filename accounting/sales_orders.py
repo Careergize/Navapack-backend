@@ -25,10 +25,14 @@ class SalesOrders(AccountingAPIView):
         for order in StockOrder.objects.filter(kind=self.order_kind).select_related('product__unit','party').order_by('-date','-pk'):
             completed=order.stockentry_set.aggregate(q=Sum('quantity'))['q'] or 0
             orders.append({'id':order.pk,'number':order.number,'date':str(order.date),'requiredDate':str(order.required_date),'customer':order.party.name,'item':order.product.name,'unit':order.product.unit.name,'quantity':str(order.quantity),'unitPrice':str(order.unit_price),'discount':str(order.discount),'currency':order.currency,'completed':str(completed),'cancelled':order.cancelled})
-        from erp.models import FinishedStockItem
-        products=[{'id':str(p.pk),'name':p.name,'unit':p.unit.name} for p in StockProduct.objects.select_related('unit').order_by('name')]
-        linked=set(StockProduct.objects.exclude(source_reference='').values_list('source_reference',flat=True))
-        products.extend({'id':'finished:'+p.pk,'name':p.name,'unit':p.unit} for p in FinishedStockItem.objects.order_by('name','pk') if 'finished:'+p.pk not in linked)
+        if self.order_kind == 'purchase':
+            from inventory.models import RawMaterial
+            products = [{'id':'raw:'+p.pk,'name':p.name,'unit':p.unit} for p in RawMaterial.objects.order_by('name','pk')]
+        else:
+            from erp.models import FinishedStockItem
+            products=[{'id':str(p.pk),'name':p.name,'unit':p.unit.name} for p in StockProduct.objects.select_related('unit').order_by('name')]
+            linked=set(StockProduct.objects.exclude(source_reference='').values_list('source_reference',flat=True))
+            products.extend({'id':'finished:'+p.pk,'name':p.name,'unit':p.unit} for p in FinishedStockItem.objects.order_by('name','pk') if 'finished:'+p.pk not in linked)
         return Response({'currency':book.currency,'products':products,'customers':list(Party.objects.filter(kind=self.party_kind).order_by('name').values('id','name')),'orders':orders})
 
     @transaction.atomic
@@ -37,19 +41,26 @@ class SalesOrders(AccountingAPIView):
         require(not request.data.get('id'),'Edit existing orders in AccountERP inventory.')
         payload={**request.data,'kind':self.order_kind}
         source=str(payload.get('product',''))
-        if source.startswith('finished:'):
-            from erp.models import FinishedStockItem
+        if self.order_kind == 'purchase':
+            require(source.startswith('raw:'), 'Select an existing raw material.')
+        if source.startswith('finished:') or (self.order_kind == 'purchase' and source.startswith('raw:')):
             from hashlib import sha256
-            item=FinishedStockItem.objects.filter(pk=source[len('finished:'):]).first()
-            require(item is not None,'Select an existing finished-goods item.')
+            if self.order_kind == 'purchase':
+                from inventory.models import RawMaterial
+                item=RawMaterial.objects.filter(pk=source[len('raw:'):]).first()
+                require(item is not None, 'Select an existing raw material.')
+            else:
+                from erp.models import FinishedStockItem
+                item=FinishedStockItem.objects.filter(pk=source[len('finished:'):]).first()
+                require(item is not None,'Select an existing finished-goods item.')
             matches=list(StockProduct.objects.filter(source_reference=source))
-            require(len(matches)<=1,'Multiple AccountERP items link to this finished good. Correct their source references first.')
+            require(len(matches)<=1,'Multiple AccountERP items link to this inventory item. Correct their source references first.')
             if matches:
                 product=matches[0]
                 require(product.unit.name==item.unit,'The linked item unit differs from ERP inventory. Correct the item mapping first.')
             else:
                 unit,_=StockMaster.objects.get_or_create(kind='unit',name=item.unit)
-                sku='ERP-FG-'+sha256(source.encode()).hexdigest()[:32]
+                sku=('ERP-RM-' if self.order_kind == 'purchase' else 'ERP-FG-')+sha256(source.encode()).hexdigest()[:32]
                 require(not StockProduct.objects.filter(sku=sku).exists(),'An item SKU conflicts with this ERP mapping. Correct it in AccountERP.')
                 product=StockProduct.objects.create(name=item.name,sku=sku,unit=unit,source_reference=source)
             payload['product']=product.pk

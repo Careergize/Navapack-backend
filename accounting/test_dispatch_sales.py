@@ -219,10 +219,19 @@ class DispatchSaleTests(APITestCase):
         options=self.client.get('/api/erp/accounting/purchase-orders/')
         self.assertEqual(options.status_code,200,options.data)
         self.assertEqual(options.data['customers'],[{'id':supplier.pk,'name':supplier.name}])
-        payload={'product':'finished:'+self.product.pk,'number':'PO-SHARED','date':self.today,'requiredDate':self.today,'party':supplier.pk,'quantity':'3','unitPrice':'25','discount':'5','currency':'USD'}
+        from inventory.models import RawMaterial
+        material=RawMaterial.objects.create(id='purchase-raw',name='Purchase resin',family='Resin',category='virgin',unit='kg',opening_date=self.today)
+        options=self.client.get('/api/erp/accounting/purchase-orders/')
+        self.assertIn({'id':'raw:'+material.pk,'name':material.name,'unit':'kg'}, options.data['products'])
+        self.assertTrue(all(p['id'].startswith('raw:') for p in options.data['products']))
+        payload={'product':'raw:'+material.pk,'number':'PO-SHARED','date':self.today,'requiredDate':self.today,'party':supplier.pk,'quantity':'3','unitPrice':'25','discount':'5','currency':'USD'}
         result=self.client.post('/api/erp/accounting/purchase-orders/',payload,format='json')
         self.assertEqual(result.status_code,201,result.data)
         order=StockOrder.objects.get(pk=result.data['id'])
+        self.assertEqual(order.product.source_reference,'raw:'+material.pk)
+        self.assertEqual(order.product.unit.name,'kg')
+        for invalid in ['finished:'+self.product.pk,str(order.product_id),'raw:missing']:
+            self.assertEqual(self.client.post('/api/erp/accounting/purchase-orders/',{**payload,'product':invalid,'number':'INVALID-PO'},format='json').status_code,400)
         self.assertEqual(order.kind,'purchase');self.assertEqual(order.party_id,supplier.pk)
         self.assertFalse(Document.objects.exists())
         self.assertEqual(self.client.post('/api/erp/accounting/purchase-orders/',payload,format='json').status_code,400)
