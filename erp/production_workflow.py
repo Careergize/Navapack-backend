@@ -121,12 +121,16 @@ def requirements(model, item):
     return result
 
 
-def validate_existing_manufacturing_item(item):
+def validate_existing_manufacturing_item(item, *, production_for_stock=False):
     if not item.get('itemId'):
         return
     product = FinishedStockItem.objects.select_for_update().filter(pk=item['itemId']).first()
     if not product or product.unit != item.get('unit'):
         fail('Select the exact existing finished-goods variant and unit.')
+    # Standalone replenishment creates additional output; it does not allocate
+    # or consume the existing finished stock balance.
+    if production_for_stock:
+        return
     if product.opening_stock is None:
         fail('Confirm a zero stock balance before manufacturing an existing item with unrecorded stock.')
     balance = product.opening_stock
@@ -151,7 +155,7 @@ def allocate(order, user, source=None, request_id=None):
     parent_id = 'wf-job-' + str(uuid4())
     children = []
     for item in manufacturing:
-        validate_existing_manufacturing_item(item)
+        validate_existing_manufacturing_item(item, production_for_stock=order is None)
         revision = ProductionModelRevision.objects.filter(model_id=item.get('modelId'), revision=item.get('modelRevision')).first()
         if not revision:
             fail('Save a configured production model revision before allocating the Job Card.')

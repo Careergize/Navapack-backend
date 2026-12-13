@@ -148,13 +148,34 @@ class ProductionWorkflowTests(TestCase):
             self.assertEqual(response.status_code, 400, response.data)
         product = FinishedStockItem.objects.create(id='manual-job-stock', name='Existing bag', category='packing',
                     unit='ctn', opening_stock=1, opening_date=timezone.localdate())
-        response = self.client.post('/api/erp/production-workflow/jobs/', {**base, 'itemId': product.pk}, format='json')
+        response = self.client.post('/api/erp/production-workflow/jobs/', {**base, 'itemId': product.pk, 'unit': 'kg'}, format='json')
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(WorkflowJob.objects.exists())
         self.client.force_authenticate(self.users['store_keeper'])
         self.assertEqual(self.client.post('/api/erp/production-workflow/jobs/', base, format='json').status_code, 403)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post('/api/erp/production-workflow/jobs/', base, format='json').status_code, 401)
+
+    def test_replenishment_accepts_existing_product_without_changing_stock(self):
+        from .production_workflow import allocate
+        initial_movements = list(RawMovement.objects.values())
+        product = FinishedStockItem.objects.create(id='replenishment-product', name='Existing bag', category='packing',
+                    unit='ctn', opening_stock=12, opening_date=timezone.localdate())
+        for balance in (Decimal('12'), Decimal('0'), Decimal('-1'), None):
+            with self.subTest(balance=balance):
+                product.opening_stock = balance
+                product.save()
+                item = {**deepcopy(self.body['items'][0]), 'itemId': product.pk, 'itemName': product.name}
+                source = {'date': timezone.localdate().isoformat(), 'customerName': '', 'items': [item]}
+                job = allocate(None, self.users['receptionist'], source, uuid4())
+                child = job.data['manufacturingItems'][0]
+                self.assertEqual(child['finishedProductId'], product.pk)
+                self.assertEqual(child['qty'], 20)
+                self.assertEqual(child['requiredMaterials'][0]['requiredQuantity'], 10)
+                self.assertIn('plannedCosting', child)
+                product.refresh_from_db()
+                self.assertEqual(product.opening_stock, balance)
+        self.assertEqual(list(RawMovement.objects.values()), initial_movements)
 
     def test_quotation_first_and_manager_approval_create_exactly_one_job(self):
         from quotations.models import QuotationDraft
