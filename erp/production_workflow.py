@@ -11,7 +11,7 @@ from rest_framework.exceptions import PermissionDenied, APIException
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from inventory.models import RawMaterial, RawMovement
-from .models import ProductionMachine, ProductionProcess, ProductionModelRevision, WorkflowOrder, WorkflowJob, FinishedStockItem, Customer, PurchaseOrderLine, GoodsReceivedLine
+from .models import ProductionMachine, ProductionProcess, ProductionModelRevision, WorkflowOrder, WorkflowJob, FinishedStockItem, Customer, PurchaseOrderLine, GoodsReceivedLine, SharedEntry
 from .job_costing import new_sheet, recalculate, validate_scope
 
 
@@ -156,10 +156,18 @@ def allocate(order, user, source=None, request_id=None):
     children = []
     for item in manufacturing:
         validate_existing_manufacturing_item(item, production_for_stock=order is None)
-        revision = ProductionModelRevision.objects.filter(model_id=item.get('modelId'), revision=item.get('modelRevision')).first()
-        if not revision:
-            fail('Save a configured production model revision before allocating the Job Card.')
-        model = revision.data
+        mixing_snapshot = None
+        if item.get('costingMixId') and order is None:
+            from .costing_jobs import costing_job_recipe
+            model, mixing_snapshot = costing_job_recipe(item)
+            item['itemName'] = model['name']
+            model_ref = {}
+        else:
+            revision = ProductionModelRevision.objects.filter(model_id=item.get('modelId'), revision=item.get('modelRevision')).first()
+            if not revision:
+                fail('Save a configured production model revision before allocating the Job Card.')
+            model = revision.data
+            model_ref = {'modelId': revision.model_id, 'modelRevision': revision.revision}
         custom_route = 'jobRouting' in item
         stages = route(item['jobRouting'] if custom_route else model.get('routing', []))
         materials = requirements(model, item)
@@ -174,10 +182,11 @@ def allocate(order, user, source=None, request_id=None):
         children.append({'id': 'wf-item-' + str(uuid4()), 'parentJobCardId': parent_id, 'jobCardNumber': '',
                          **({'salesOrderId': source['id'], 'salesOrderItemId': item['id'], 'salesOrderNumber': source['orderNumber']} if order else {'origin': 'production_for_stock'}),
                          **({'finishedProductId': item['itemId']} if item.get('itemId') else {}),
-                         'customerName': source['customerName'], 'product': item['itemName'], 'modelId': revision.model_id,
-                         'modelRevision': revision.revision, 'modelName': model['name'], 'qty': item['quantity'], 'unit': item['unit'],
+                         'customerName': source['customerName'], 'product': item['itemName'], **model_ref,
+                         **({'costingMixing': mixing_snapshot} if mixing_snapshot else {}),
+                         'modelName': model['name'], 'qty': item['quantity'], 'unit': item['unit'],
                          'requiredDate': due, 'createdDate': timezone.localdate().isoformat(), 'specifications': item.get('specifications', ''),
-                         'productionRequirements': 'Calculated from the saved model recipe and production batch output. PM review required.',
+                         'productionRequirements': 'Calculated from the saved costing mix and confirmed batch output. PM review required.' if mixing_snapshot else 'Calculated from the saved model recipe and production batch output. PM review required.',
                          'status': 'PendingApproval', 'department': 'Production Manager', 'stages': [], 'productionStages': stages,
                          'requiredMaterials': materials, 'routingRevision': 1, 'persistedWorkflow': True,
                          'activityHistory': [event(user, 'Job Card allocated', 'Production Manager', 'Model process steps and scaled material requirements submitted for review.')]})
@@ -307,7 +316,9 @@ class OrderOptions(APIView):
         latest = {}
         for row in ProductionModelRevision.objects.order_by('model_id', '-revision'):
             latest.setdefault(row.model_id, row.data)
-        return Response({'customers': [{'id': f'db:{row.pk}', 'name': row.name} for row in Customer.objects.filter(is_active=True).order_by('name')],
+        mixing = SharedEntry.objects.filter(key='costing-mixing').first()
+        return Response({'costingProducts': [{'mix': row, 'version': mixing.version} for row in mixing.content] if mixing else [],
+                         'customers': [{'id': f'db:{row.pk}', 'name': row.name} for row in Customer.objects.filter(is_active=True).order_by('name')],
                          'staff': [{'id': str(row.pk), 'name': row.get_full_name() or row.username, 'detail': row.department}
                                    for row in get_user_model().objects.filter(is_active=True).order_by('username')],
                          'models': list(latest.values())})
@@ -444,7 +455,8 @@ class Jobs(APIView):
         key = serializers.UUIDField().run_validation(request.data.get('creationKey'))
         # Lock the creator to serialize duplicate submissions, including custom products.
         get_user_model().objects.select_for_update().get(pk=request.user.pk)
-        data = {field: deepcopy(request.data[field]) for field in ('itemName', 'itemId', 'quantity', 'unit', 'modelId', 'modelRevision', 'requiredDate', 'specifications', 'jobRouting') if field in request.data}
+        fields = ('itemName', 'itemId', 'quantity', 'unit', 'modelId', 'modelRevision', 'requiredDate', 'specifications', 'jobRouting', 'costingMixId', 'costingMixVersion', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials')
+        data = {field: deepcopy(request.data[field]) for field in fields if field in request.data}
         existing = WorkflowJob.objects.filter(request_id=key).first()
         if existing:
             if existing.data.get('manualRequest') != data:
@@ -456,7 +468,7 @@ class Jobs(APIView):
         data.update(id=str(uuid4()), fulfillmentSource='manufacturing')
         source = {'date': timezone.localdate().isoformat(), 'customerName': '', 'items': [data]}
         job = allocate(None, request.user, source, key)
-        job.data['manualRequest'] = {field: deepcopy(request.data[field]) for field in ('itemName', 'itemId', 'quantity', 'unit', 'modelId', 'modelRevision', 'requiredDate', 'specifications', 'jobRouting') if field in request.data}
+        job.data['manualRequest'] = {field: deepcopy(request.data[field]) for field in fields if field in request.data}
         job.save(update_fields=['data'])
         return Response(job.data, status=201)
 
@@ -503,8 +515,8 @@ class JobAction(APIView):
                 previous = child.get('plannedCosting')
                 if request.data.get('expectedCostingRevision', (previous or {}).get('revision', 0)) != (previous or {}).get('revision', 0):
                     error = APIException('This costing sheet changed while you were editing. Reload and review the latest revision.'); error.status_code = 409; raise error
-                model = ProductionModelRevision.objects.get(model_id=child['modelId'], revision=child['modelRevision'])
-                sheet = new_sheet(child, model.data, previous) if action == 'costing' else deepcopy(previous)
+                from .costing_jobs import job_model_data
+                sheet = new_sheet(child, job_model_data(child), previous) if action == 'costing' else deepcopy(previous)
                 if not sheet:
                     fail('Create and complete the planned costing sheet first.')
                 if action == 'costing':
@@ -545,8 +557,8 @@ class JobAction(APIView):
                     child['requiredMaterials'] = deepcopy(materials)
                 child['activityHistory'].append(event(request.user, 'PM correction', 'Production Manager', 'Required materials/process steps reviewed and corrected before approval.'))
                 if child.get('plannedCosting') and any(key in change for key in ('productionStages', 'requiredMaterials')):
-                    model = ProductionModelRevision.objects.get(model_id=child['modelId'], revision=child['modelRevision'])
-                    child['plannedCosting'] = new_sheet(child, model.data, child['plannedCosting'])
+                    from .costing_jobs import job_model_data
+                    child['plannedCosting'] = new_sheet(child, job_model_data(child), child['plannedCosting'])
             else:
                 if not child.get('approval') or child['status'] not in ('StoreIssuePending', 'MaterialIssued'):
                     fail('Only approved items awaiting Store Issue can issue materials.')

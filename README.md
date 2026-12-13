@@ -1,5 +1,12 @@
 # Navapack Backend
 
+Standalone Job Cards can select a saved Costing Mixing product using its stable
+mix ID and current entry version. The server copies the saved mix, chosen Kgs or
+Actual Mixing basis, explicit kg batch output and exact raw-material links into
+the job, calculates scaled requirements, and retains that snapshot for costing
+revisions. Stale mix versions and missing materials/output are rejected. Existing
+model-based jobs and finished-goods inventory postings keep their own workflow.
+
 ## Integrated ERP
 
 This Django project now hosts HR/Marketing and the existing ERP apps:
