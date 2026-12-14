@@ -257,3 +257,32 @@ class MachineProductionTests(TestCase):
                 self.assertIsNone(response.data['end_time'])
                 self.assertIsNone(response.data['running_minutes'])
         self.assertEqual(MachineProductionEntry.objects.count(), 2)
+
+    def test_department_options_and_department_only_waste(self):
+        options = self.machine_call().data['departments']
+        self.assertIn({'id': 'bag', 'name': 'Bag Machine'}, options)
+        payload = {**self.payload, 'machine_record': None, 'department_master_id': 'printing'}
+        response = self.call(data=payload)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['department'], 'Printing')
+        self.assertEqual(response.data['department_master_id'], 'printing')
+        self.assertEqual(self.call(data=payload).status_code, 200)
+        payload.update(id=str(uuid.uuid4()), department_master_id='unknown')
+        self.assertEqual(self.call(data=payload).status_code, 400)
+        payload.update(id=str(uuid.uuid4()), machine_record=str(self.machine.pk), department_master_id='printing')
+        response = self.call(data=payload)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['department_master_id'], 'bag')
+
+    def test_production_stock_item_dropdown_options(self):
+        from datetime import date
+        from erp.models import FinishedStockItem
+        item = FinishedStockItem.objects.create(id='production-stock-test', name='Test bag', category='flat-bags', size='7 x 12', unit='kg', opening_date=date(2026, 1, 1))
+        response = self.call('get', {})
+        self.assertEqual(response.status_code, 200)
+        option = next(row for row in response.data['stockItems'] if row['id'] == item.pk)
+        self.assertIn('Test bag', option['label'])
+        self.assertIn('7 x 12', option['label'])
+        saved = self.call(data={**self.payload, 'item': option['label']})
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertEqual(saved.data['item'], option['label'])

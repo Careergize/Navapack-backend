@@ -17,7 +17,7 @@ class MachineEntrySerializer(serializers.ModelSerializer):
     date = serializers.DateField(required=False)
     machine = serializers.CharField(read_only=True)
     department = serializers.CharField(read_only=True)
-    department_master_id = serializers.CharField(read_only=True)
+    department_master_id = serializers.CharField(max_length=150, required=False, allow_blank=True)
     machine_record = serializers.PrimaryKeyRelatedField(queryset=ProductionMachine.objects.all(), required=False, allow_null=True, default=None)
     remarks = serializers.CharField(max_length=5000, allow_blank=True, required=False)
     output_weights_kg = serializers.ListField(child=serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal('0.001')), max_length=500, allow_empty=True, required=False, default=list)
@@ -62,6 +62,11 @@ class MachineEntrySerializer(serializers.ModelSerializer):
         previous = MachineProductionEntry.objects.filter(pk=attrs['id']).first()
         attrs['machine'] = (previous.machine if previous and previous.machine_record_id == machine.pk else machine.name) if machine else ''
         department = department_for_machine(machine.data) if machine else {'department': '', 'departmentId': ''}
+        if not machine and attrs.get('department_master_id'):
+            matches = [row for row in saved_departments() if str(row['id']) == attrs['department_master_id']]
+            if not matches:
+                raise serializers.ValidationError({'department_master_id': 'Select an existing department.'})
+            department = {'department': str(matches[0]['name']).strip(), 'departmentId': str(matches[0]['id'])}
         attrs['department'] = previous.department if previous else department['department']
         attrs['department_master_id'] = previous.department_master_id if previous else department['departmentId']
         attrs.setdefault('date', previous.date if previous else timezone.localdate())
@@ -106,7 +111,10 @@ class MachineProductionEntries(APIView):
         if request.query_params.get('machine_record'):
             machine_id = serializers.IntegerField(min_value=1).run_validation(request.query_params['machine_record'])
             entries = entries.filter(machine_record_id=machine_id)
-        return Response({'entries': MachineEntrySerializer(entries, many=True).data,
+        from erp.models import FinishedStockItem
+        from erp.finished_stock import item_label
+        return Response({'stockItems': [{'id': str(item.pk), 'label': item_label(item)[:250]} for item in FinishedStockItem.objects.all()],
+                         'entries': MachineEntrySerializer(entries, many=True).data,
                          'canPost': request.user.has_perm('inventory.add_machineproductionentry')})
 
     def post(self, request):
@@ -182,7 +190,8 @@ class InventoryMachines(APIView):
     def get(self, request):
         allowed(request.user, 'view_productionmachine')
         departments = saved_departments()
-        return Response({'machines': [machine_data(row, departments) for row in ProductionMachine.objects.all()],
+        return Response({'departments': [{'id': str(row['id']), 'name': str(row['name']).strip()} for row in departments],
+                         'machines': [machine_data(row, departments) for row in ProductionMachine.objects.all()],
                          'processes': [{**row.data, 'id': str(row.pk), 'name': row.name} for row in ProductionProcess.objects.all()],
                          'canAdd': request.user.has_perm('erp.add_productionmachine'),
                          'canEdit': request.user.has_perm('erp.change_productionmachine'),
