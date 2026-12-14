@@ -186,6 +186,7 @@ class InventoryMachines(APIView):
                          'processes': [{**row.data, 'id': str(row.pk), 'name': row.name} for row in ProductionProcess.objects.all()],
                          'canAdd': request.user.has_perm('erp.add_productionmachine'),
                          'canEdit': request.user.has_perm('erp.change_productionmachine'),
+                         'canDelete': request.user.has_perm('erp.delete_productionmachine'),
                          'canAddProcess': request.user.has_perm('erp.add_productionprocess'),
                          'canEditProcess': request.user.has_perm('erp.change_productionprocess')})
 
@@ -206,6 +207,19 @@ class InventoryMachines(APIView):
 
 class InventoryMachineDetail(APIView):
     permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request, machine_id):
+        allowed(request.user, 'delete_productionmachine')
+        from django.shortcuts import get_object_or_404
+        from django.db import transaction
+        from django.db.models.deletion import ProtectedError
+        try:
+            with transaction.atomic():
+                machine = get_object_or_404(ProductionMachine.objects.select_for_update(), pk=machine_id)
+                machine.delete()
+        except ProtectedError:
+            return Response({'detail': 'This machine has production history and cannot be deleted. Edit it and mark it inactive instead.'}, status=409)
+        return Response(status=204)
 
     def patch(self, request, machine_id):
         allowed(request.user, 'change_productionmachine')

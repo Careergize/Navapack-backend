@@ -231,3 +231,16 @@ class MachineProductionTests(TestCase):
         self.assertEqual([process.data[key] for key in ('inputUnit', 'outputUnit', 'wasteUnit')], ['', '', ''])
         with self.assertRaises(ValidationError):
             route([process.data])
+
+    def test_delete_machine_permissions_and_history(self):
+        self.assertEqual(self.machine_call('delete', machine_id=self.machine.pk).status_code, 403)
+        admin = User.objects.create_superuser(username='machine-admin', password='test')
+        self.assertTrue(self.machine_call(user=admin).data['canDelete'])
+        unused = ProductionMachine.objects.create(name='Unused', data={})
+        self.assertEqual(self.machine_call('delete', user=admin, machine_id=unused.pk).status_code, 204)
+        self.assertFalse(ProductionMachine.objects.filter(pk=unused.pk).exists())
+        self.assertEqual(self.machine_call('delete', user=admin, machine_id=unused.pk).status_code, 404)
+        self.assertEqual(self.call().status_code, 201)
+        self.assertEqual(self.machine_call('delete', user=admin, machine_id=self.machine.pk).status_code, 409)
+        self.assertTrue(ProductionMachine.objects.filter(pk=self.machine.pk).exists())
+        self.assertEqual(MachineProductionEntry.objects.count(), 1)
