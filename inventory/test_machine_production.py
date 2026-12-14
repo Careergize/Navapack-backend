@@ -244,3 +244,16 @@ class MachineProductionTests(TestCase):
         self.assertEqual(self.machine_call('delete', user=admin, machine_id=self.machine.pk).status_code, 409)
         self.assertTrue(ProductionMachine.objects.filter(pk=self.machine.pk).exists())
         self.assertEqual(MachineProductionEntry.objects.count(), 1)
+
+    def test_day_and_night_shift_without_times(self):
+        for shift in ('Day', 'Night'):
+            with self.subTest(shift=shift):
+                payload = {key: value for key, value in self.payload.items() if key not in ('start_time', 'end_time', 'overnight')}
+                payload.update(id=str(uuid.uuid4()), shift=shift)
+                response = self.call(data=payload)
+                self.assertEqual(response.status_code, 201, response.data)
+                self.assertEqual(response.data['shift'], shift)
+                self.assertIsNone(response.data['start_time'])
+                self.assertIsNone(response.data['end_time'])
+                self.assertIsNone(response.data['running_minutes'])
+        self.assertEqual(MachineProductionEntry.objects.count(), 2)
