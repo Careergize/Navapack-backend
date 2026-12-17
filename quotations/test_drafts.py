@@ -76,3 +76,37 @@ class DraftPersistenceTests(APITestCase):
         self.payload.update(id=str(uuid4()), revision=2)
         self.assertEqual(self.save().status_code, 201)
         self.assertEqual(QuotationDraft.objects.count(), 2)
+
+    def test_delete_hides_quotation_and_prevents_resaving_deleted_record(self):
+        self.assertEqual(self.save().status_code, 201)
+        url = f"/api/erp/quotation-drafts/{self.payload['id']}/"
+        public = deepcopy(self.payload)
+        public['source_id'] = self.payload['id']
+        snapshot = self.client.post('/api/erp/quotations/', public, format='json')
+        self.assertEqual(snapshot.status_code, 201, snapshot.data)
+        response = self.client.delete(url + '?expected_version=1')
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertEqual(self.client.get('/api/erp/quotation-drafts/').data['count'], 0)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertIn('deletedAt', QuotationDraft.objects.get().editor_data)
+        self.assertEqual(self.client.get('/api/erp/quotations/').data['count'], 0)
+        self.assertEqual(self.client.get(f"/api/erp/quotations/{snapshot.data['id']}/").status_code, 404)
+        from .models import Quotation
+        self.assertEqual(Quotation.objects.count(), 1)
+        self.assertEqual(self.save(version=2).status_code, 409)
+
+    def test_delete_rejects_other_owner_and_stale_version(self):
+        self.save()
+        url = f"/api/erp/quotation-drafts/{self.payload['id']}/"
+        self.assertEqual(self.client.delete(url + '?expected_version=99').status_code, 409)
+        other = get_user_model().objects.create_superuser('delete-other', password='Test-password-928!')
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertNotIn('deletedAt', QuotationDraft.objects.get().editor_data)
+
+    def test_delete_protects_order_linked_quotations(self):
+        self.payload['salesOrderId'] = 'existing-order'
+        self.save()
+        url = f"/api/erp/quotation-drafts/{self.payload['id']}/"
+        self.assertEqual(self.client.delete(url).status_code, 409)
+        self.assertNotIn('deletedAt', QuotationDraft.objects.get().editor_data)

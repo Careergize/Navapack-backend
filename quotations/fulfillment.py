@@ -32,6 +32,8 @@ def create_fulfillment(quote, manager, required_date=None):
     if not draft:
         return None
     doc = draft.editor_data
+    if doc.get('deletedAt'):
+        raise serializers.ValidationError('This quotation was deleted.')
     if doc.get('salesOrderId'):
         return None  # An order-origin quotation must not create another order.
     key = uuid5(NAMESPACE_URL, 'navapack-sales-quotation:' + str(doc['rootId']))
@@ -40,7 +42,7 @@ def create_fulfillment(quote, manager, required_date=None):
         if existing.data.get('quotationRevisionId') != str(draft.pk):
             raise serializers.ValidationError('This quotation already has an order from another revision.')
         return existing
-    if QuotationDraft.objects.filter(created_by=draft.created_by, editor_data__rootId=doc['rootId'], editor_data__revision__gt=doc['revision']).exists():
+    if QuotationDraft.objects.filter(created_by=draft.created_by, editor_data__rootId=doc['rootId'], editor_data__revision__gt=doc['revision']).exclude(editor_data__has_key='deletedAt').exists():
         raise serializers.ValidationError('Approve the latest quotation revision.')
 
     # Bind hidden product/model identities to the exact commercial snapshot reviewed.

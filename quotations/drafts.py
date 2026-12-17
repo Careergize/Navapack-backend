@@ -1,4 +1,6 @@
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from rest_framework import permissions, serializers, viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -64,7 +66,7 @@ class QuotationDraftViewSet(viewsets.GenericViewSet):
     queryset = QuotationDraft.objects.select_related('created_by').all()
 
     def get_queryset(self):
-        return super().get_queryset().filter(created_by=self.request.user)
+        return super().get_queryset().filter(created_by=self.request.user).exclude(editor_data__has_key='deletedAt')
 
     def require(self, action):
         if not self.request.user.has_perm(f'quotations.{action}_quotation'):
@@ -92,6 +94,8 @@ class QuotationDraftViewSet(viewsets.GenericViewSet):
             draft = QuotationDraft.objects.select_for_update().get(pk=draft.pk)
             if draft.created_by_id != request.user.pk:
                 raise PermissionDenied('This draft belongs to another user.')
+            if draft.editor_data.get('deletedAt'):
+                return Response({'detail': 'This quotation was deleted. Create a new quotation.'}, status=409)
             if not created and draft.editor_data != content:
                 if Quotation.objects.filter(created_by=request.user, source_id=str(draft.id), submitted_at__isnull=False).exists():
                     return Response({'detail': 'Submitted quotations are frozen. Create a new revision before editing.'}, status=409)
@@ -101,3 +105,21 @@ class QuotationDraftViewSet(viewsets.GenericViewSet):
                 draft.version += 1
                 draft.save(update_fields=['editor_data', 'version', 'updated_at'])
         return Response(draft_data(draft), status=201 if created else 200)
+
+    def destroy(self, request, pk=None):
+        self.require('delete')
+        from erp.models import WorkflowOrder
+        with transaction.atomic():
+            draft = self.get_queryset().select_for_update().filter(pk=pk).first()
+            if not draft:
+                return Response({'detail': 'Quotation not found.'}, status=404)
+            expected = request.query_params.get('expected_version')
+            if expected is not None and expected != str(draft.version):
+                return Response({'detail': 'Another session changed this quotation. Refresh before deleting.'}, status=409)
+            doc = draft.editor_data
+            if doc.get('salesOrderId') or WorkflowOrder.objects.filter(Q(data__quotationRevisionId=str(draft.pk)) | Q(data__quotationId=doc.get('rootId'))).exists():
+                return Response({'detail': 'This quotation is linked to a Sales Order and cannot be deleted.'}, status=409)
+            draft.editor_data = {**doc, 'deletedAt': timezone.now().isoformat(), 'deletedBy': str(request.user.pk)}
+            draft.version += 1
+            draft.save(update_fields=['editor_data', 'version', 'updated_at'])
+        return Response(status=204)

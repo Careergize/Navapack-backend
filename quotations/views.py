@@ -48,7 +48,9 @@ class QuotationViewSet(viewsets.GenericViewSet):
             raise PermissionDenied('Your account needs the corresponding quotation permission.')
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        from .models import QuotationDraft
+        deleted = QuotationDraft.objects.filter(editor_data__has_key='deletedAt').values_list('id', flat=True)
+        queryset = super().get_queryset().exclude(source_id__in=[str(pk) for pk in deleted])
         # Approvers can review all snapshots; ordinary staff see their own only.
         if not (self.request.user.effective_role in ('project_manager', 'production_manager') and self.request.user.has_perm('quotations.approve_quotation')):
             queryset = queryset.filter(created_by=self.request.user)
