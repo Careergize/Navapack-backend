@@ -494,3 +494,33 @@ class ProductionWorkflowTests(TestCase):
         self.assertEqual(retried.data['id'], saved['id'])
         self.assertEqual(WorkflowOrder.objects.count(), 1)
         self.assertEqual(WorkflowJob.objects.count(), 0)
+
+    def test_direct_order_without_quotation_is_saved_once_and_approved_normally(self):
+        from .models import Customer
+        from quotations.models import QuotationDraft, Quotation
+        customer = Customer.objects.create(name='Direct order customer')
+        body = deepcopy(self.body)
+        body['customerId'] = f'db:{customer.pk}'
+        body['customerName'] = customer.name
+        response = self.client.post('/api/erp/production-workflow/orders/', body, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['status'], 'Draft')
+        self.assertNotIn('quotationId', response.data)
+        self.assertEqual(response.data['orderTotal'], 47.2)
+        self.assertEqual(QuotationDraft.objects.count(), 0)
+        self.assertEqual(Quotation.objects.count(), 0)
+        self.assertEqual(WorkflowJob.objects.count(), 0)
+        retry = self.client.post('/api/erp/production-workflow/orders/', body, format='json')
+        self.assertEqual(retry.data['id'], response.data['id'])
+        self.assertEqual(WorkflowOrder.objects.count(), 1)
+        self.client.force_authenticate(self.users['production_manager'])
+        result = self.client.post(f"/api/erp/production-workflow/orders/{response.data['id'].removeprefix('wf-order-')}/approve/", {}, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data['status'], 'Approved')
+        self.assertEqual(WorkflowJob.objects.count(), 1)
+
+    def test_direct_order_rejects_missing_customer_and_unauthorized_role(self):
+        self.assertEqual(self.client.post('/api/erp/production-workflow/orders/', self.body, format='json').status_code, 400)
+        self.assertEqual(WorkflowOrder.objects.count(), 0)
+        self.client.force_authenticate(self.users['store_keeper'])
+        self.assertEqual(self.client.post('/api/erp/production-workflow/orders/', self.body, format='json').status_code, 403)

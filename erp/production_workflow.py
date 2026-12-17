@@ -383,7 +383,11 @@ class Orders(APIView):
             return Response(existing.data)
         original = deepcopy(data)
         if not data.get('quotationId'):
-            fail('Save a quotation before creating its Sales Order.')
+            customer_key = str(data.get('customerId', '')).removeprefix('db:')
+            customer = Customer.objects.filter(pk=customer_key, is_active=True).first() if customer_key.isdigit() else None
+            if not customer:
+                fail('Select an active saved customer before creating a Sales Order.')
+            data['customerName'] = customer.name
         if data.get('quotationId'):
             from .order_source import quotation_source
             quotation_source(data, request.user)
