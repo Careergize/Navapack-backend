@@ -19,8 +19,8 @@ COMPANY = {
     ],
 }
 TERMS = {
-    'priceValidity': '14 days from the date of quotation, subject to change based on prevailing exchange rate & material prices.',
-    'deliveryPeriod': '14 Days', 'paymentTerms': '30 days credit', 'creditDays': 30,
+    'priceValidity': '14 days from the date of quotation, subject to change based on prevailing exchange rate & material prices',
+    'deliveryPeriod': '', 'paymentTerms': 'Within 30 days from invoice date',
     'revisionClause': '', 'additionalTerms': '', 'remarks': '', 'quantityTolerance': 10,
 }
 
@@ -49,7 +49,7 @@ def create_order_quotation(order, user, template=None):
         'taxMode': (data.get('commercialPricing') or {}).get('taxMode', 'exclusive'),
         'discount': (data.get('commercialPricing') or {}).get('discount', 0),
         'company': deepcopy(template.get('company', COMPANY)),
-        'terms': {**TERMS, 'priceValidity': f'{validity_days} days from the date of quotation, subject to change based on prevailing exchange rate & material prices.', **(data.get('commercialTerms') or {})},
+        'terms': {**TERMS, 'priceValidity': f'{validity_days} days from the date of quotation, subject to change based on prevailing exchange rate & material prices', **(data.get('commercialTerms') or {})},
         'salesRepresentative': data['marketingPersonName'], 'salesOrderId': data['id'],
         'customer': {
             **({'customerId': data['customerId']} if data.get('customerId') else {}), 'name': data['customerName'],

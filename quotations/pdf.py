@@ -97,7 +97,7 @@ def build_pdf(document, approved=False):
             term_block.append(p(f'{label}: {terms[key]}', small))
     if 'quantityTolerance' in terms:
         tolerance = format(Decimal(terms['quantityTolerance']).normalize(), 'f')
-        term_block.append(p(f'Disclaimer: The final quantity shall be +/- {tolerance}% of the ordered quantity.', small))
+        term_block.append(p(f'Disclaimer: The final qty shall be +/- {tolerance}% than the ordered qty', small))
     story.append(table([[term_block]], [width]))
 
     def footer(canvas, doc):
