@@ -38,6 +38,7 @@ class CustomerSerializer(serializers.Serializer):
 
 
 class TermsSerializer(serializers.Serializer):
+    disclaimer = serializers.CharField(max_length=1500, allow_blank=True, required=False)
     priceValidity = serializers.CharField(max_length=1500, allow_blank=True)
     deliveryPeriod = serializers.CharField(max_length=1500, allow_blank=True)
     paymentTerms = serializers.CharField(max_length=1500, allow_blank=True)

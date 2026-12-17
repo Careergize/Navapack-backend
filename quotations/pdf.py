@@ -95,7 +95,9 @@ def build_pdf(document, approved=False):
     for key, label in [('advancePercent', 'Advance payment %'), ('creditDays', 'Credit days')]:
         if key in terms:
             term_block.append(p(f'{label}: {terms[key]}', small))
-    if 'quantityTolerance' in terms:
+    if terms.get('disclaimer'):
+        term_block.append(p(f"Disclaimer: {terms['disclaimer']}", small))
+    elif 'disclaimer' not in terms and 'quantityTolerance' in terms:
         tolerance = format(Decimal(terms['quantityTolerance']).normalize(), 'f')
         term_block.append(p(f'Disclaimer: The final qty shall be +/- {tolerance}% than the ordered qty', small))
     story.append(table([[term_block]], [width]))

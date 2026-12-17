@@ -21,7 +21,7 @@ COMPANY = {
 TERMS = {
     'priceValidity': '14 days from the date of quotation, subject to change based on prevailing exchange rate & material prices',
     'deliveryPeriod': '', 'paymentTerms': 'Within 30 days from invoice date',
-    'revisionClause': '', 'additionalTerms': '', 'remarks': '', 'quantityTolerance': 10,
+    'revisionClause': '', 'additionalTerms': '', 'remarks': '', 'disclaimer': 'The final qty shall be +/- 10% than the ordered qty',
 }
 
 
