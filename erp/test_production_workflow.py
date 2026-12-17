@@ -524,3 +524,24 @@ class ProductionWorkflowTests(TestCase):
         self.assertEqual(WorkflowOrder.objects.count(), 0)
         self.client.force_authenticate(self.users['store_keeper'])
         self.assertEqual(self.client.post('/api/erp/production-workflow/orders/', self.body, format='json').status_code, 403)
+
+    def test_project_manager_can_review_and_approve_direct_order_once(self):
+        from .models import Customer
+        customer = Customer.objects.create(name='Manager approval customer')
+        body = deepcopy(self.body)
+        body.update(customerId=f'db:{customer.pk}', customerName=customer.name)
+        saved = self.client.post('/api/erp/production-workflow/orders/', body, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        manager = get_user_model().objects.create_user('project-approver', password='Manager-test-123!', role='project_manager', assigned_role=Role.objects.get(code='project_manager'))
+        self.client.force_authenticate(manager)
+        records = self.client.get('/api/erp/production-workflow/orders/')
+        self.assertEqual(records.status_code, 200, records.data)
+        self.assertEqual(records.data[0]['id'], saved.data['id'])
+        url = f"/api/erp/production-workflow/orders/{saved.data['id'].removeprefix('wf-order-')}/approve/"
+        approved = self.client.post(url, {}, format='json')
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(approved.data['salesOrderApproval']['approvedById'], manager.pk)
+        self.assertEqual(WorkflowJob.objects.count(), 1)
+        retried = self.client.post(url, {}, format='json')
+        self.assertEqual(retried.status_code, 200, retried.data)
+        self.assertEqual(WorkflowJob.objects.count(), 1)

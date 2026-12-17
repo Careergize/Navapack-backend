@@ -7,8 +7,9 @@ from django.conf import settings
 from rest_framework.exceptions import PermissionDenied
 
 POLICY_VERSION = 'navapack-owner-approved-2026-10-25'
+# Sales Order approval also authorized for Project Managers by the owner on 17 December 2026.
 ROLES = {
-    'order-approve': {'admin', 'production_manager'},
+    'order-approve': {'admin', 'project_manager', 'production_manager'},
     'job-create': {'admin', 'receptionist'},
     'job-approve': {'admin', 'production_manager'},
     'job-issue': {'admin', 'store_keeper'},

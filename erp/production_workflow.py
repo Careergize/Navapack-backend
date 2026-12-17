@@ -417,8 +417,8 @@ class ApproveOrder(APIView):
     def post(self, request, pk):
         require_operational_authority(request.user, 'order-approve')
         allowed(request.user, 'approve_workfloworder')
-        if request.user.effective_role not in ('admin', 'production_manager'):
-            raise PermissionDenied('Production Manager or Admin must approve Sales Orders.')
+        if request.user.effective_role not in ('admin', 'project_manager', 'production_manager'):
+            raise PermissionDenied('Project Manager, Production Manager or Admin must approve Sales Orders.')
         order = serializers.PrimaryKeyRelatedField(queryset=WorkflowOrder.objects.select_for_update()).run_validation(pk)
         if order.data.get('salesOrderApproval'):
             return Response(order.data)
