@@ -8,11 +8,36 @@ from erp.models import WorkflowJob
 from erp.production_workflow import allocate, event
 
 
+def inherit_quotation_approval(job, order, manager):
+    """The approved quotation is the authority for its linked job card."""
+    changed = False
+    approval = {**deepcopy(order.data.get('salesOrderApproval', {})),
+                'source': 'approved_quotation',
+                'sourceQuotationRevisionId': order.data.get('quotationRevisionId')}
+    for child in job.data.get('manufacturingItems', []):
+        if child.get('status') != 'PendingApproval':
+            continue
+        child.update(status='Approved', approval=deepcopy(approval),
+                     quotationAutoApproved=True)
+        child.setdefault('activityHistory', []).append(event(
+            manager, 'Approved through quotation', 'Production Manager',
+            'Quotation approval carries through to this Job Card; no separate Job Card approval is required.'))
+        changed = True
+    if changed:
+        if job.data.get('status') == 'PendingApproval':
+            job.data['status'] = 'Approved'
+        job.data['quotationAutoApproved'] = True
+        job.version += 1
+        job.data['workflowVersion'] = job.version
+        job.save(update_fields=['data', 'version', 'updated_at'])
+    return job
+
+
 def ensure_quotation_job(order, manager):
     # Call while holding the order lock, in the approval transaction.
     job = WorkflowJob.objects.filter(order=order).first()
     if job:
-        return job
+        return inherit_quotation_approval(job, order, manager)
     items = order.data.get('items', [])
     if any(item['fulfillmentSource'] == 'manufacturing' for item in items):
         job = allocate(order, manager)
@@ -48,7 +73,7 @@ def ensure_quotation_job(order, manager):
             'modelName': 'Production setup required', 'qty': item['quantity'], 'unit': item['unit'],
             'requiredDate': item.get('requiredDate', ''), 'createdDate': card['createdDate'],
             'specifications': item.get('specifications', ''),
-            'productionRequirements': 'Created from the approved quotation. Configure production materials, routing and costing before production approval.',
+            'productionRequirements': 'Approved through quotation. Configure production materials, routing and costing before production starts.',
             'status': 'PendingApproval', 'department': 'Production Manager', 'stages': [],
             'productionStages': [], 'requiredMaterials': [], 'routingRevision': 1,
             'persistedWorkflow': True, 'workflowKey': job.pk,
@@ -58,4 +83,4 @@ def ensure_quotation_job(order, manager):
     job.save(update_fields=['data'])
     order.data = {**order.data, 'jobCardIds': [card['id']]}
     order.save(update_fields=['data', 'updated_at'])
-    return job
+    return inherit_quotation_approval(job, order, manager)

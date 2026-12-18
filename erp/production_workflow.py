@@ -514,7 +514,7 @@ class JobAction(APIView):
             if not child:
                 fail('Select the manufacturing item within this Job Card.')
             if action in ('costing', 'approve-costing'):
-                if child.get('approval') or child['status'] != 'PendingApproval':
+                if (child.get('approval') or child['status'] != 'PendingApproval') and not (child.get('quotationAutoApproved') and child['status'] in ('Approved', 'StoreIssuePending')):
                     fail('Approved or issued Job Card costing is locked.')
                 previous = child.get('plannedCosting')
                 if request.data.get('expectedCostingRevision', (previous or {}).get('revision', 0)) != (previous or {}).get('revision', 0):
@@ -538,7 +538,7 @@ class JobAction(APIView):
                 child['plannedCosting'] = sheet
                 child['activityHistory'].append(event(request.user, 'Planned costing ' + ('approved' if action == 'approve-costing' else 'saved'), 'Production Manager', f"Costing revision {sheet['revision']}; actual waste is recorded during production."))
             elif action == 'edit':
-                if child.get('approval') or child['status'] != 'PendingApproval':
+                if (child.get('approval') or child['status'] != 'PendingApproval') and not (child.get('quotationAutoApproved') and child['status'] in ('Approved', 'StoreIssuePending')):
                     fail('Approved or issued requirements are locked.')
                 change = request.data.get('change', {})
                 if ('qty' in change and number(change['qty'], True) != number(child['qty'])) or ('unit' in change and change['unit'] != child['unit']):
@@ -564,7 +564,7 @@ class JobAction(APIView):
                     from .costing_jobs import job_model_data
                     child['plannedCosting'] = new_sheet(child, job_model_data(child), child['plannedCosting'])
             else:
-                if not child.get('approval') or child['status'] not in ('StoreIssuePending', 'MaterialIssued'):
+                if not child.get('approval') or (child['status'] not in ('StoreIssuePending', 'MaterialIssued') and not (child.get('quotationAutoApproved') and child['status'] == 'Approved')):
                     fail('Only approved items awaiting Store Issue can issue materials.')
                 quantities = request.data.get('quantities', {})
                 if not isinstance(quantities, dict) or set(quantities) - {row['id'] for row in child['requiredMaterials']}:
@@ -595,7 +595,7 @@ class JobAction(APIView):
                 child.update(status='MaterialIssued', department='Production')
                 child['activityHistory'].append(event(request.user, 'Materials issued', 'Store', 'Approved quantities issued and Raw Material OUT recorded atomically.'))
         children = card['manufacturingItems']
-        card['status'] = 'PendingApproval' if any(row['status'] == 'PendingApproval' for row in children) else 'MaterialIssued' if any(row['status'] == 'MaterialIssued' for row in children) else 'StoreIssuePending'
+        card['status'] = 'PendingApproval' if any(row['status'] == 'PendingApproval' for row in children) else 'MaterialIssued' if any(row['status'] == 'MaterialIssued' for row in children) else 'Approved' if card.get('quotationAutoApproved') else 'StoreIssuePending'
         card['department'] = 'Production Manager' if card['status'] == 'PendingApproval' else 'Store' if card['status'] == 'StoreIssuePending' else 'Production'
         card['storeIssueComplete'] = all(all(number(row['issuedQuantity']) >= number(row['requiredQuantity']) for row in child['requiredMaterials']) for child in children)
         job.version += 1; card['workflowVersion'] = job.version; job.data = card

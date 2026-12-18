@@ -2,11 +2,13 @@
 
 ## Job cards for approved quotations — 18 December 2026
 
-Quotation approval creates one linked Sales Order and one pending Job Card,
+Quotation approval creates one linked Sales Order and one approved Job Card,
 including stock quotation lines. Job items retain the approved quantities, units,
 specifications and quotation references. Stock lines without a production model
 start with empty materials/routing for production preparation; no inventory is
-deducted and no production approval is granted. Configured custom items retain
+deducted. Job Card approval is inherited from the quotation, with its source
+retained in the approval history; no second Job Card approval is required.
+Materials, routing and costing can still be prepared before issue. Configured custom items retain
 their model recipe, routing and delivery-date validation. Repeating approval
 does not duplicate cards and repairs a missing card on an existing linked order.
 

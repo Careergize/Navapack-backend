@@ -67,7 +67,9 @@ class ApprovalFulfillmentTests(APITestCase):
         self.assertEqual(child['product'], self.stock.name)
         self.assertEqual(child['qty'], 2)
         self.assertEqual(child['unit'], 'ctn')
-        self.assertEqual(child['status'], 'PendingApproval')
+        self.assertEqual(child['status'], 'Approved')
+        self.assertEqual(job.data['status'], 'Approved')
+        self.assertEqual(child['approval']['source'], 'approved_quotation')
         self.assertEqual(child['productionStages'], [])
         self.assertEqual(child['quotationLineId'], self.payload['lines'][0]['id'])
         self.assertEqual(order.data['jobCardIds'], [job.data['id']])
@@ -77,6 +79,8 @@ class ApprovalFulfillmentTests(APITestCase):
         self.assertEqual(self.approve().status_code, 200)
         self.assertEqual(WorkflowOrder.objects.count(), 1)
         self.assertEqual(WorkflowJob.objects.count(), 1)
+        job.refresh_from_db()
+        self.assertEqual(sum(e['action'] == 'Approved through quotation' for e in job.data['manufacturingItems'][0]['activityHistory']), 1)
 
     def test_mixed_order_creates_job_for_all_quotation_lines(self):
         custom = self.custom_line()
@@ -90,7 +94,7 @@ class ApprovalFulfillmentTests(APITestCase):
         child = job.data['manufacturingItems'][0]
         self.assertEqual(child['product'], 'New custom bag')
         self.assertEqual(child['requiredDate'], self.due)
-        self.assertEqual(child['status'], 'PendingApproval')
+        self.assertEqual(child['status'], 'Approved')
         self.assertEqual(self.approve(required_date=self.due).status_code, 200)
         self.assertEqual(WorkflowJob.objects.count(), 1)
 
