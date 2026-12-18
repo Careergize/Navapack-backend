@@ -7,7 +7,8 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from erp.models import Customer, WorkflowOrder
-from erp.production_workflow import allocate, dated, validated_order_total
+from erp.production_workflow import dated, validated_order_total
+from .job_cards import ensure_quotation_job
 from .models import QuotationDraft
 from .serializers import DocumentSerializer
 
@@ -41,6 +42,7 @@ def create_fulfillment(quote, manager, required_date=None):
     if existing:
         if existing.data.get('quotationRevisionId') != str(draft.pk):
             raise serializers.ValidationError('This quotation already has an order from another revision.')
+        ensure_quotation_job(existing, manager)
         return existing
     if QuotationDraft.objects.filter(created_by=draft.created_by, editor_data__rootId=doc['rootId'], editor_data__revision__gt=doc['revision']).exclude(editor_data__has_key='deletedAt').exists():
         raise serializers.ValidationError('Approve the latest quotation revision.')
@@ -102,6 +104,5 @@ def create_fulfillment(quote, manager, required_date=None):
                                     'sourceQuotationId': str(quote.pk)})
     order.data = data
     order.save(update_fields=['data'])
-    if manufacturing:
-        allocate(order, manager)
+    ensure_quotation_job(order, manager)
     return order

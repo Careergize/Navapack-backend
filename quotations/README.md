@@ -1,5 +1,15 @@
 # Quotation PDF and delivery
 
+## Job cards for approved quotations — 18 December 2026
+
+Quotation approval creates one linked Sales Order and one pending Job Card,
+including stock quotation lines. Job items retain the approved quantities, units,
+specifications and quotation references. Stock lines without a production model
+start with empty materials/routing for production preparation; no inventory is
+deducted and no production approval is granted. Configured custom items retain
+their model recipe, routing and delivery-date validation. Repeating approval
+does not duplicate cards and repairs a missing card on an existing linked order.
+
 ## Quotation-first orders and Sales Order approval — 23 October 2026
 
 Current flow: saved Quotation → Sales Order awaiting approval → Production Manager

@@ -54,7 +54,7 @@ class ApprovalFulfillmentTests(APITestCase):
     def approve(self, **data):
         return self.client.post(f'/api/erp/quotations/{self.quote_id}/approve/', data, format='json')
 
-    def test_stock_approval_creates_one_order_without_job_or_stock_change(self):
+    def test_stock_approval_creates_one_order_and_job_without_stock_change(self):
         self.submit()
         response = self.approve()
         self.assertEqual(response.status_code, 200, response.data)
@@ -62,14 +62,23 @@ class ApprovalFulfillmentTests(APITestCase):
         self.assertEqual(order.data['status'], 'Approved')
         self.assertEqual(order.data['items'][0]['itemId'], self.stock.pk)
         self.assertEqual(order.created_by, self.owner)
-        self.assertFalse(WorkflowJob.objects.exists())
+        job = WorkflowJob.objects.get(order=order)
+        child = job.data['manufacturingItems'][0]
+        self.assertEqual(child['product'], self.stock.name)
+        self.assertEqual(child['qty'], 2)
+        self.assertEqual(child['unit'], 'ctn')
+        self.assertEqual(child['status'], 'PendingApproval')
+        self.assertEqual(child['productionStages'], [])
+        self.assertEqual(child['quotationLineId'], self.payload['lines'][0]['id'])
+        self.assertEqual(order.data['jobCardIds'], [job.data['id']])
         self.stock.refresh_from_db()
         self.assertEqual(self.stock.opening_stock, 50)
         self.assertEqual(response.data['fulfillment']['sales_order']['id'], order.data['id'])
         self.assertEqual(self.approve().status_code, 200)
         self.assertEqual(WorkflowOrder.objects.count(), 1)
+        self.assertEqual(WorkflowJob.objects.count(), 1)
 
-    def test_mixed_order_creates_job_for_custom_line_only(self):
+    def test_mixed_order_creates_job_for_all_quotation_lines(self):
         custom = self.custom_line()
         custom.pop('productId')
         self.payload['lines'].append(custom)
@@ -77,7 +86,7 @@ class ApprovalFulfillmentTests(APITestCase):
         response = self.approve(required_date=self.due)
         self.assertEqual(response.status_code, 200, response.data)
         job = WorkflowJob.objects.get()
-        self.assertEqual(len(job.data['manufacturingItems']), 1)
+        self.assertEqual(len(job.data['manufacturingItems']), 2)
         child = job.data['manufacturingItems'][0]
         self.assertEqual(child['product'], 'New custom bag')
         self.assertEqual(child['requiredDate'], self.due)
@@ -93,6 +102,17 @@ class ApprovalFulfillmentTests(APITestCase):
         self.assertFalse(WorkflowOrder.objects.exists())
         self.assertFalse(WorkflowJob.objects.exists())
         self.assertIsNone(Quotation.objects.get(pk=self.quote_id).approved_at)
+
+    def test_reapproval_repairs_missing_job_without_duplicate_order(self):
+        self.submit()
+        self.assertEqual(self.approve().status_code, 200)
+        WorkflowJob.objects.all().delete()
+        order = WorkflowOrder.objects.get()
+        order.data['jobCardIds'] = []
+        order.save()
+        self.assertEqual(self.approve().status_code, 200)
+        self.assertEqual(WorkflowOrder.objects.count(), 1)
+        self.assertEqual(WorkflowJob.objects.count(), 1)
 
     def test_rejection_and_unauthorized_approval_do_not_create_orders(self):
         self.submit()

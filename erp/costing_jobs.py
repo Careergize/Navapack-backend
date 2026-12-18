@@ -46,4 +46,7 @@ def job_model_data(child):
     if child.get('costingMixing'):
         return deepcopy(child['costingMixing']['productionModel'])
     from .models import ProductionModelRevision
+    if not child.get('modelId'):
+        from rest_framework.exceptions import ValidationError
+        raise ValidationError('This quotation Job Card needs a production model before planned costing can be prepared.')
     return ProductionModelRevision.objects.get(model_id=child['modelId'], revision=child['modelRevision']).data
