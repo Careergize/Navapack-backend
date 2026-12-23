@@ -107,3 +107,25 @@ from .catalog_models import SpareItem, Consumable, SpareStockMovement, Consumabl
 
 from .spare_opening_models import SpareOpeningRequest, SpareOpeningDecision  # noqa: F401
 from .catalog_models import SpareUnitPrice  # noqa: F401
+
+
+class MaintenanceJob(models.Model):
+    machine = models.ForeignKey('erp.ProductionMachine', on_delete=models.PROTECT)
+    machine_snapshot = models.JSONField()
+    assigned_to = models.CharField(max_length=150)
+    work_type = models.CharField(max_length=30)
+    tasks = models.JSONField()
+    materials = models.JSONField(default=list)
+    issued_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT, related_name='+')
+    issued_at = models.DateTimeField(auto_now_add=True)
+    signed_by = models.CharField(max_length=150, blank=True)
+    service_date = models.DateField(null=True)
+    completed_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT, null=True, related_name='+')
+    completed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(fields=['machine'], condition=models.Q(completed_at__isnull=True),
+                                    name='maintenance_one_open_job_per_machine')
+        ]

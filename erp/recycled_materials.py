@@ -2,6 +2,7 @@
 
 This register does not infer raw-stock transfers or consumption of purchased waste.
 """
+from navapackbackend.date_display import display_date
 import calendar
 from collections import defaultdict
 from datetime import date
@@ -150,10 +151,10 @@ def report(month):
 
 
 def tables(data):
-    summary = [['Recycled materials — ' + data['month']], ['Material', 'kg/bag', 'Currency', 'Price/kg', *data['days'], 'Total bags', 'Total kg', 'Total amount']]
+    summary = [['Recycled materials — ' + data['month']], ['Material', 'kg/bag', 'Currency', 'Price/kg', *[display_date(day) for day in data['days']], 'Total bags', 'Total kg', 'Total amount']]
     summary += [[r['material'], Decimal(r['kgPerBag']), r['currency'], Decimal(r['pricePerKg']), *[Decimal(r['daily'].get(d, '0')) for d in data['days']], Decimal(r['bags']), Decimal(r['kg']), Decimal(r['amount'])] for r in data['summary']]
     detail = [['Recycled material entries — ' + data['month']], ['Date', 'Material', 'Supplier', 'Bags', 'kg/bag', 'Total kg', 'Price/kg', 'Currency', 'Amount', 'Status', 'Notes', 'Correction / void reason', 'Record ID']]
-    detail += [[r['date'], r['material'], r['supplier'], Decimal(r['bags']), Decimal(r['kgPerBag']), Decimal(r['kg']), Decimal(r['pricePerKg']), r['currency'], Decimal(r['amount']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries']]
+    detail += [[display_date(r['date']), r['material'], r['supplier'], Decimal(r['bags']), Decimal(r['kgPerBag']), Decimal(r['kg']), Decimal(r['pricePerKg']), r['currency'], Decimal(r['amount']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries']]
     totals = [['Monthly totals — ' + data['month']], ['Total bags', 'Total kg'], [Decimal(data['bags']), Decimal(data['kg'])], ['Currency', 'Total amount']]
     totals += [[c, Decimal(v)] for c, v in data['totals'].items()]
     return [('Daily Bags', summary), ('Bag Entries', detail), ('Monthly Totals', totals)]

@@ -82,7 +82,7 @@ def send_whatsapp(delivery, pipeline):
     if not 8 <= len(phone) <= 15:
         raise ValidationError('Invalid international WhatsApp number length.')
     values = [delivery.recipient_name, pipeline.customer_company,
-              pipeline.next_followup_date.strftime('%d %B %Y'), pipeline.next_action or 'Not specified']
+              pipeline.next_followup_date.strftime('%d/%m/%Y'), pipeline.next_action or 'Not specified']
     payload = {'messaging_product': 'whatsapp', 'to': phone, 'type': 'template',
         'template': {'name': template, 'language': {'code': settings.WHATSAPP_TEMPLATE_LANGUAGE},
             'components': [{'type': 'body', 'parameters': [

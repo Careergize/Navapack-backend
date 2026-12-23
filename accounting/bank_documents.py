@@ -1,3 +1,4 @@
+from navapackbackend.date_display import display_date
 from io import BytesIO
 from decimal import Decimal
 from xml.sax.saxutils import escape
@@ -37,7 +38,7 @@ def cheque_pdf(cheque,currency):
         require(0<=layout[key+'X']<=layout['width']-5 and 0<=layout[key+'Y']<=layout['height']-5,'Cheque fields must fit inside the configured paper size.')
     buffer=BytesIO();page=canvas.Canvas(buffer,pagesize=(width,height));page.setTitle('Cheque '+cheque.number)
     page.setFont('Helvetica',layout['fontSize'])
-    page.drawRightString(layout['dateX']*mm,height-layout['dateY']*mm,str(cheque.date))
+    page.drawRightString(layout['dateX']*mm,height-layout['dateY']*mm,display_date(cheque.date))
     # Shrink long payee/word lines rather than clipping or overflowing the cheque.
     def fit(value,x,y,available):
         size=layout['fontSize']
@@ -81,8 +82,8 @@ class BankDocuments(AccountingAPIView):
         bank=reference(BankProfile,request.query_params.get('bank'));company=Book.objects.get()
         if request.query_params.get('kind')=='deposit':
             obj=reference(BankDeposit,request.query_params.get('id'),bank=bank,cancelled=False)
-            details=[('Slip number',obj.number),('Date',obj.date),('Total',company.currency+' '+str(obj.amount)),('Notes',obj.notes)]
-            rows=[[l.journal.document.number,str(l.journal.document.date),str(l.journal.debit-l.journal.credit)] for l in obj.lines.select_related('journal__document')]
+            details=[('Slip number',obj.number),('Date',display_date(obj.date)),('Total',company.currency+' '+str(obj.amount)),('Notes',obj.notes)]
+            rows=[[l.journal.document.number,display_date(l.journal.document.date),str(l.journal.debit-l.journal.credit)] for l in obj.lines.select_related('journal__document')]
             result=bank_document_pdf('DEPOSIT SLIP',company.company,bank,details,['Voucher','Date','Amount'],rows)
         else:
             require(request.query_params.get('kind')=='advice','Choose deposit slip or payment advice.')
@@ -90,8 +91,8 @@ class BankDocuments(AccountingAPIView):
             require(lines,'Select a payment from this bank.')
             doc=lines[0].document
             require(not hasattr(doc,'reversal'),'This payment has been reversed.')
-            details=[('Voucher',doc.number),('Date',doc.date),('Payee',doc.party.name if doc.party else doc.notes),('Bank payment',company.currency+' '+str(sum((l.credit-l.debit for l in lines),ZERO))),('Notes',doc.notes)]
-            rows=[[a.bill.number,str(a.bill.date),a.bill.currency+' '+str(a.amount)] for a in doc.allocations.select_related('bill')]
-            if not rows:rows=[['On account / general payment',str(doc.date),company.currency+' '+str(sum((l.credit-l.debit for l in lines),ZERO))]]
+            details=[('Voucher',doc.number),('Date',display_date(doc.date)),('Payee',doc.party.name if doc.party else doc.notes),('Bank payment',company.currency+' '+str(sum((l.credit-l.debit for l in lines),ZERO))),('Notes',doc.notes)]
+            rows=[[a.bill.number,display_date(a.bill.date),a.bill.currency+' '+str(a.amount)] for a in doc.allocations.select_related('bill')]
+            if not rows:rows=[['On account / general payment',display_date(doc.date),company.currency+' '+str(sum((l.credit-l.debit for l in lines),ZERO))]]
             result=bank_document_pdf('PAYMENT ADVICE',company.company,bank,details,['Bill / reference','Date','Applied amount'],rows)
         response=HttpResponse(result,content_type='application/pdf');response['Content-Disposition']='attachment; filename="bank-document.pdf"';return response

@@ -227,7 +227,7 @@ class InventoryMachineDetail(APIView):
                 machine = get_object_or_404(ProductionMachine.objects.select_for_update(), pk=machine_id)
                 machine.delete()
         except ProtectedError:
-            return Response({'detail': 'This machine has production history and cannot be deleted. Edit it and mark it inactive instead.'}, status=409)
+            return Response({'detail': 'This machine has production or maintenance history. Mark it inactive to retire it.'}, status=409)
         return Response(status=204)
 
     def patch(self, request, machine_id):
@@ -241,8 +241,10 @@ class InventoryMachineDetail(APIView):
                 machine = get_object_or_404(ProductionMachine.objects.select_for_update(), pk=machine_id)
                 serializer = InventoryMachineSerializer(data=request.data, partial=True, context={'machine': machine})
                 serializer.is_valid(raise_exception=True)
+                if serializer.validated_data.get('active') and machine.maintenancejob_set.filter(completed_at=None).exists():
+                    return Response({'detail': 'Complete the open maintenance sheet before activating this machine.'}, status=409)
                 machine.data = {**machine.data, **serializer.validated_data}
-                machine.name = machine.data.get('name', machine.name)
+                machine.name = serializer.validated_data.get('name', machine.name)
                 machine.save(update_fields=['name', 'data', 'updated_at'])
         except IntegrityError:
             return Response({'detail': 'Machine name already exists. Reload the register.'}, status=409)

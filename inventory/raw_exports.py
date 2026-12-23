@@ -58,7 +58,7 @@ def report_data(params):
             status = 'Not recorded' if closing is None else 'Negative balance' if closing < 0 else 'Out of stock' if closing == 0 else 'Below minimum' if item.min_level is not None and closing < item.min_level else 'Stock in Hand'
             rows.append([item.name, item.family, item.opening_date, item.unit, opening, incoming, outgoing, closing, status])
     title = 'Raw Materials - ' + {'levels': 'Stock Levels', 'movements': 'Movements', 'report': 'Monthly Report'}[view]
-    period = f'Period: {start.isoformat()} to {end.isoformat()}' if start else f'All recorded dates. Exported: {timezone.localdate().isoformat()}'
+    period = f'Period: {start:%d/%m/%Y} to {end:%d/%m/%Y}' if start else f'All recorded dates. Exported: {timezone.localdate():%d/%m/%Y}'
     return title, period, headers, rows
 
 
@@ -70,7 +70,7 @@ def csv_bytes(data):
         if value is None:
             return ''
         if isinstance(value, date):
-            return value.isoformat()
+            return value.strftime('%d/%m/%Y')
         if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
             return "'" + value
         return value
@@ -102,7 +102,7 @@ def excel_bytes(data):
             if isinstance(cell.value, str):
                 cell.data_type = 's'
             elif isinstance(cell.value, date):
-                cell.number_format = 'dd-mmm-yyyy'
+                cell.number_format = 'dd/mm/yyyy'
             elif isinstance(cell.value, (Decimal, int, float)):
                 cell.number_format = '#,##0.00####'
     for cell in sheet[4]:
@@ -131,7 +131,7 @@ def pdf_bytes(data):
         if value is None:
             return 'Not recorded'
         if isinstance(value, date):
-            return value.isoformat()
+            return value.strftime('%d/%m/%Y')
         if isinstance(value, Decimal):
             return format(value, 'f').rstrip('0').rstrip('.') if '.' in format(value, 'f') else str(value)
         return str(value)

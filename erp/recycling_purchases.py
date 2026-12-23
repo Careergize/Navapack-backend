@@ -1,4 +1,5 @@
 """Manual waste purchases. Reporting only: no inferred stock or granules posting."""
+from navapackbackend.date_display import display_date
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -127,7 +128,7 @@ def report_tables(data):
     summary += [[r['material'], r['unit'], r['currency'], Decimal(r['quantity']), Decimal(r['amount'])] for r in data['summary']]
     summary += [['Total purchase', '', currency, '', Decimal(total)] for currency, total in data['totals'].items()]
     detail = [['Purchase entries — ' + data['month']], ['Date', 'Material', 'Supplier', 'Quantity', 'Unit', 'Unit price', 'Currency', 'Amount', 'Status', 'Notes', 'Correction / void reason', 'Record ID']]
-    detail += [[r['date'], r['material'], r['supplier'], Decimal(r['quantity']), r['unit'], Decimal(r['unitPrice']), r['currency'], Decimal(r['amount']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries']]
+    detail += [[display_date(r['date']), r['material'], r['supplier'], Decimal(r['quantity']), r['unit'], Decimal(r['unitPrice']), r['currency'], Decimal(r['amount']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries']]
     return [('Monthly Purchase', summary), ('Purchase Entries', detail)]
 
 
@@ -166,7 +167,7 @@ def pdf_bytes(data):
     story += [PageBreak(), Paragraph('Purchase entries', styles['Heading1'])]
     detail = [['Date', 'Material / Supplier', 'Quantity', 'Unit price', 'Currency', 'Amount', 'Status / Notes']]
     for r in data['entries']:
-        detail.append([r['date'], r['material'] + ' / ' + r['supplier'], r['quantity'] + ' ' + r['unit'], r['unitPrice'], r['currency'], r['amount'], ' · '.join(filter(None, [r['status'], r['notes'], r['correctionReason']]))])
+        detail.append([display_date(r['date']), r['material'] + ' / ' + r['supplier'], r['quantity'] + ' ' + r['unit'], r['unitPrice'], r['currency'], r['amount'], ' · '.join(filter(None, [r['status'], r['notes'], r['correctionReason']]))])
     story.append(table(detail, [65, 160, 85, 85, 60, 100, 195]))
     def footer(canvas, doc):
         canvas.setFont('Helvetica', 8)
