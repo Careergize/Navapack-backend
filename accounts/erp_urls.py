@@ -11,6 +11,7 @@ from quotations.views import QuotationViewSet
 from quotations.drafts import QuotationDraftViewSet
 from erp.purchases import PurchaseOrderViewSet
 from erp.finished_stock import FinishedStockSnapshot
+from erp.finished_cop import FinishedCOP
 from erp.grn import GoodsReceivedNoteViewSet
 from erp import production_workflow as workflow
 from erp.order_drafts import DraftAPI, DraftDetail, DraftHistory
@@ -72,6 +73,7 @@ urlpatterns = [
     path('production-workflow/jobs/', workflow.Jobs.as_view()),
     path('production-workflow/jobs/<int:pk>/<str:action>/', workflow.JobAction.as_view()),
     path('finished-stock/', FinishedStockSnapshot.as_view()),
+    path('finished-stock/cop/', FinishedCOP.as_view()),
     path('health/', health),
     path('', include('inventory.urls')),
     path('auth/login/', LoginView.as_view()),

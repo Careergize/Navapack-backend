@@ -1,0 +1,1226 @@
+{
+  "fg-06397f2734aa": {
+    "averageWeight": 7.2,
+    "unitPrice": 76000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 4
+  },
+  "fg-34100e31f3c0": {
+    "averageWeight": 6.3,
+    "unitPrice": 67000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 5
+  },
+  "fg-2d9d36b4590d": {
+    "averageWeight": 8.0,
+    "unitPrice": 84000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 6
+  },
+  "fg-f5af9c7cff07": {
+    "averageWeight": 6.7,
+    "unitPrice": 70500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 7
+  },
+  "fg-85a64fa83881": {
+    "averageWeight": 6.0,
+    "unitPrice": 64000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 8
+  },
+  "fg-cd3700a796b4": {
+    "averageWeight": 5.0,
+    "unitPrice": 53000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 9
+  },
+  "fg-0b3d12f38aed": {
+    "averageWeight": 5.6,
+    "unitPrice": 60000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 10
+  },
+  "fg-fad86f0cc589": {
+    "averageWeight": 5.9,
+    "unitPrice": 67000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 11
+  },
+  "fg-c43cd4cc65ed": {
+    "averageWeight": 8.8,
+    "unitPrice": 93000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 12
+  },
+  "fg-41946b2bc001": {
+    "averageWeight": 7.1,
+    "unitPrice": 76000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 13
+  },
+  "fg-2432e354c5ee": {
+    "averageWeight": 6.5,
+    "unitPrice": 65000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 14
+  },
+  "fg-5ddb13882228": {
+    "averageWeight": 7.5,
+    "unitPrice": 79000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 15
+  },
+  "fg-5cb1fe71a4a2": {
+    "averageWeight": 6.9,
+    "unitPrice": 73000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 16
+  },
+  "fg-caef463c6bd8": {
+    "averageWeight": 6.2,
+    "unitPrice": 65000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 17
+  },
+  "fg-2484c0c79d98": {
+    "averageWeight": 8.5,
+    "unitPrice": 100000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 18
+  },
+  "fg-24de2e2dc513": {
+    "averageWeight": 9.0,
+    "unitPrice": 95000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 19
+  },
+  "fg-6df46d17f719": {
+    "averageWeight": 8.5,
+    "unitPrice": 120000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 20
+  },
+  "fg-e5997d6ba097": {
+    "averageWeight": 8.0,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 22
+  },
+  "fg-c69e5da1ca88": {
+    "averageWeight": 30.7,
+    "unitPrice": 332000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 23
+  },
+  "fg-9275b5e10a8e": {
+    "averageWeight": 8.0,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 24
+  },
+  "fg-2c4d183d95d7": {
+    "averageWeight": 30.7,
+    "unitPrice": 332000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 25
+  },
+  "fg-af6a3ae1f20f": {
+    "averageWeight": 8.0,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 26
+  },
+  "fg-cf0dd0f9f623": {
+    "averageWeight": 5.7,
+    "unitPrice": 60000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 27
+  },
+  "fg-041beb60e5be": {
+    "averageWeight": 6.2,
+    "unitPrice": 71000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 28
+  },
+  "fg-2b637768c34d": {
+    "averageWeight": 30.7,
+    "unitPrice": 332000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 29
+  },
+  "fg-f5e97d075e80": {
+    "averageWeight": 7.6,
+    "unitPrice": 92000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 30
+  },
+  "fg-506706ba8fb8": {
+    "averageWeight": 5.3,
+    "unitPrice": 56000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 31
+  },
+  "fg-162c44261d4f": {
+    "averageWeight": 5.3,
+    "unitPrice": 56000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 32
+  },
+  "fg-1fee9eb8b65e": {
+    "averageWeight": 5.3,
+    "unitPrice": 60000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 33
+  },
+  "fg-b6c17885f91d": {
+    "averageWeight": 5.1,
+    "unitPrice": 59000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 34
+  },
+  "fg-eb0b0f41c8c4": {
+    "averageWeight": 5.1,
+    "unitPrice": 59000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 35
+  },
+  "fg-f1fbe73d155a": {
+    "averageWeight": 9.0,
+    "unitPrice": 95000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 36
+  },
+  "fg-0e674103326a": {
+    "averageWeight": 8.3,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 37
+  },
+  "fg-1d1368eb91bc": {
+    "averageWeight": 6.3,
+    "unitPrice": 66000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 38
+  },
+  "fg-33e47ccca54b": {
+    "averageWeight": 6.7,
+    "unitPrice": 71000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 39
+  },
+  "fg-1b99b339fc5d": {
+    "averageWeight": 5.7,
+    "unitPrice": 60000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 40
+  },
+  "fg-94556e3f5fb7": {
+    "averageWeight": 6.3,
+    "unitPrice": 60000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 41
+  },
+  "fg-f032a84eda70": {
+    "averageWeight": 9.0,
+    "unitPrice": 93000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 42
+  },
+  "fg-9f47b09fe48b": {
+    "averageWeight": 8.5,
+    "unitPrice": 100000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 43
+  },
+  "fg-2bd71225d2d5": {
+    "averageWeight": 20.8,
+    "unitPrice": 220000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 44
+  },
+  "fg-1440bbdf6740": {
+    "averageWeight": 1.0,
+    "unitPrice": 16000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 45
+  },
+  "fg-52fc2f5642bf": {
+    "averageWeight": 1.0,
+    "unitPrice": 16000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 47
+  },
+  "fg-75b17bdf2753": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 49
+  },
+  "fg-594e621071a4": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 50
+  },
+  "fg-d7850d60988e": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 51
+  },
+  "fg-b39e4a186013": {
+    "averageWeight": 20.5,
+    "unitPrice": 300000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 53
+  },
+  "fg-56dec793e98d": {
+    "averageWeight": 23.0,
+    "unitPrice": 315000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 54
+  },
+  "fg-cf4e5bb58e1f": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 55
+  },
+  "fg-e46708126e52": {
+    "averageWeight": 1.0,
+    "unitPrice": 12500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 56
+  },
+  "fg-0902849e38b4": {
+    "averageWeight": 1.0,
+    "unitPrice": 12500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 57
+  },
+  "fg-0caa0471419f": {
+    "averageWeight": 1.0,
+    "unitPrice": 12500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 58
+  },
+  "fg-19ab5a2f99e6": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 59
+  },
+  "fg-fc0bbacc2326": {
+    "averageWeight": 1.0,
+    "unitPrice": 12500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 60
+  },
+  "fg-3d3013ff49ba": {
+    "averageWeight": 1.0,
+    "unitPrice": 12500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 61
+  },
+  "fg-64be3e33a802": {
+    "averageWeight": 3.5,
+    "unitPrice": 75000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 62
+  },
+  "fg-a3b33d16ef17": {
+    "averageWeight": 8.5,
+    "unitPrice": 115000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 63
+  },
+  "fg-09e91c347222": {
+    "averageWeight": 1.0,
+    "unitPrice": 8500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 64
+  },
+  "fg-3e77c4a07c36": {
+    "averageWeight": 1.0,
+    "unitPrice": 8500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 65
+  },
+  "fg-3da1a07466e0": {
+    "averageWeight": 1.0,
+    "unitPrice": 8500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 66
+  },
+  "fg-1426a024dd28": {
+    "averageWeight": 1.0,
+    "unitPrice": 14500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 67
+  },
+  "fg-68be1c738005": {
+    "averageWeight": 1.0,
+    "unitPrice": 14500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 68
+  },
+  "fg-a69ff7781350": {
+    "averageWeight": 1.0,
+    "unitPrice": 12500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 69
+  },
+  "fg-62730cba2976": {
+    "averageWeight": 1.0,
+    "unitPrice": 14000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 70
+  },
+  "fg-ccf596122926": {
+    "averageWeight": 1.0,
+    "unitPrice": 14500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 72
+  },
+  "fg-375f0a996665": {
+    "averageWeight": 1.0,
+    "unitPrice": 14500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 73
+  },
+  "fg-044df0ff6562": {
+    "averageWeight": 1.0,
+    "unitPrice": 16500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 75
+  },
+  "fg-46da176c30c9": {
+    "averageWeight": 1.0,
+    "unitPrice": 16500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 76
+  },
+  "fg-4725124e7b2f": {
+    "averageWeight": 1.0,
+    "unitPrice": 15500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 77
+  },
+  "fg-7d44c6d91017": {
+    "averageWeight": 1.0,
+    "unitPrice": 16500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 78
+  },
+  "fg-10f26c9490aa": {
+    "averageWeight": 1.0,
+    "unitPrice": 16500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 80
+  },
+  "fg-d70257e71872": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 81
+  },
+  "fg-a161b81a8924": {
+    "averageWeight": 1.0,
+    "unitPrice": 14000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 82
+  },
+  "fg-22a81dc53e30": {
+    "averageWeight": 1.0,
+    "unitPrice": 14000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 83
+  },
+  "fg-2630ef7668c8": {
+    "averageWeight": 1.0,
+    "unitPrice": 15000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 84
+  },
+  "fg-b7fac807559f": {
+    "averageWeight": 1.0,
+    "unitPrice": 16500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 85
+  },
+  "fg-56c1269dd5f1": {
+    "averageWeight": 18.5,
+    "unitPrice": 152000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 87
+  },
+  "fg-427fb6e670cd": {
+    "averageWeight": 23.5,
+    "unitPrice": 194000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 89
+  },
+  "fg-0bc864e2ae11": {
+    "averageWeight": 0.0,
+    "unitPrice": 171000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 90
+  },
+  "fg-e76b3095e03f": {
+    "averageWeight": 23.5,
+    "unitPrice": 218000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 91
+  },
+  "fg-a3c5f64cc3ba": {
+    "averageWeight": 18.5,
+    "unitPrice": 171000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 92
+  },
+  "fg-99de01ea9be5": {
+    "averageWeight": 23.5,
+    "unitPrice": 218000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 93
+  },
+  "fg-01d1e84a8c90": {
+    "averageWeight": 15.9,
+    "unitPrice": 131000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 94
+  },
+  "fg-8e84ecf91da5": {
+    "averageWeight": 15.9,
+    "unitPrice": 147000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 95
+  },
+  "fg-4726d39a6511": {
+    "averageWeight": 15.9,
+    "unitPrice": 147000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 96
+  },
+  "fg-7b1b643c08aa": {
+    "averageWeight": 15.5,
+    "unitPrice": 128000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 97
+  },
+  "fg-b116a085b443": {
+    "averageWeight": 13.1,
+    "unitPrice": 126000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 98
+  },
+  "fg-47c52fe8c399": {
+    "averageWeight": 13.1,
+    "unitPrice": 112000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 99
+  },
+  "fg-822a2be85d45": {
+    "averageWeight": 13.1,
+    "unitPrice": 126000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 100
+  },
+  "fg-b4e79bc6f1ec": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 102
+  },
+  "fg-dad8c31aab25": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 103
+  },
+  "fg-c294886673cf": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 104
+  },
+  "fg-49e6677e87f4": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 10,
+    "sourceRow": 105
+  },
+  "fg-76278857e5a2": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 10,
+    "sourceRow": 106
+  },
+  "fg-c07e82a655e6": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 107
+  },
+  "fg-9e50de4fe186": {
+    "averageWeight": 1.0,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 10,
+    "sourceRow": 108
+  },
+  "fg-7fe03cc65464": {
+    "averageWeight": 1.0,
+    "unitPrice": 14500.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 114
+  },
+  "fg-b07c01e715bd": {
+    "averageWeight": 7.0,
+    "unitPrice": 67000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 121
+  },
+  "fg-013b7b804997": {
+    "averageWeight": 10.5,
+    "unitPrice": 113000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 122
+  },
+  "fg-f4cb3db9f72e": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 123
+  },
+  "fg-2652fc57359d": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 124
+  },
+  "fg-18d725150d33": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 125
+  },
+  "fg-df7eb7fb531c": {
+    "averageWeight": 9.5,
+    "unitPrice": 92000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 126
+  },
+  "fg-d5667fbc7109": {
+    "averageWeight": 9.5,
+    "unitPrice": 113000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 127
+  },
+  "fg-acb1c6925047": {
+    "averageWeight": 9.5,
+    "unitPrice": 113000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 128
+  },
+  "fg-ad39f94de663": {
+    "averageWeight": 9.5,
+    "unitPrice": 113000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 129
+  },
+  "fg-44fe799e9c6d": {
+    "averageWeight": 10.5,
+    "unitPrice": 123000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 130
+  },
+  "fg-54396455b6de": {
+    "averageWeight": 10.5,
+    "unitPrice": 13000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 131
+  },
+  "fg-331e11426029": {
+    "averageWeight": 10.5,
+    "unitPrice": 123000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 132
+  },
+  "fg-27f191c9bc4b": {
+    "averageWeight": 14.0,
+    "unitPrice": 13000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 133
+  },
+  "fg-84b738e4de13": {
+    "averageWeight": 13.5,
+    "unitPrice": 12000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 134
+  },
+  "fg-7b023b394f33": {
+    "averageWeight": 1.5,
+    "unitPrice": 123000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 135
+  },
+  "fg-44e8978eee9a": {
+    "averageWeight": 10.5,
+    "unitPrice": 123000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 136
+  },
+  "fg-5bdab5feb755": {
+    "averageWeight": 13.5,
+    "unitPrice": 90000.0,
+    "vatApplicable": true,
+    "ledApplicable": true,
+    "marginPercent": 10,
+    "sourceRow": 139
+  },
+  "fg-b61814dba4f0": {
+    "averageWeight": 7.0,
+    "unitPrice": 67000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 140
+  },
+  "fg-0acd255ae94f": {
+    "averageWeight": 9.5,
+    "unitPrice": 92000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 141
+  },
+  "fg-c9e31d0ba3f1": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 142
+  },
+  "fg-ebbf36caca22": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 143
+  },
+  "fg-ccf79b9d694f": {
+    "averageWeight": 13.5,
+    "unitPrice": 169000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 144
+  },
+  "fg-1e2f7e7810e4": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 145
+  },
+  "fg-41930ac420b4": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 146
+  },
+  "fg-1080044cd693": {
+    "averageWeight": 9.5,
+    "unitPrice": 92000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 147
+  },
+  "fg-35e893698f86": {
+    "averageWeight": 10.5,
+    "unitPrice": 123000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 148
+  },
+  "fg-f7ce67b37304": {
+    "averageWeight": 23.0,
+    "unitPrice": 255000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 149
+  },
+  "fg-f51ab37cb9c0": {
+    "averageWeight": 13.5,
+    "unitPrice": 169000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 150
+  },
+  "fg-a40bf59a40d5": {
+    "averageWeight": 7.0,
+    "unitPrice": 67000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 151
+  },
+  "fg-b506e9ff0029": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 152
+  },
+  "fg-bba320ee9a4a": {
+    "averageWeight": 7.0,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 153
+  },
+  "fg-c4dfaa5fd07a": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 154
+  },
+  "fg-d1af06687ab2": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 155
+  },
+  "fg-aa9106c67d57": {
+    "averageWeight": 7.0,
+    "unitPrice": 67000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 156
+  },
+  "fg-098aa1863ae9": {
+    "averageWeight": 9.5,
+    "unitPrice": 92000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 157
+  },
+  "fg-c29e506b1bdd": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 158
+  },
+  "fg-8fc89e75f490": {
+    "averageWeight": 9.0,
+    "unitPrice": 84000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 159
+  },
+  "fg-0aca8d00b351": {
+    "averageWeight": 8.7,
+    "unitPrice": 79000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 160
+  },
+  "fg-534faa222742": {
+    "averageWeight": 8.7,
+    "unitPrice": 79000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 161
+  },
+  "fg-be4d7cb2dfd8": {
+    "averageWeight": 8.4,
+    "unitPrice": 70000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 162
+  },
+  "fg-26e04722ffd3": {
+    "averageWeight": 9.5,
+    "unitPrice": 88000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 163
+  },
+  "fg-c588be442a49": {
+    "averageWeight": 9.3,
+    "unitPrice": 90000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 164
+  },
+  "fg-510d11bad698": {
+    "averageWeight": 7.0,
+    "unitPrice": 53000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 165
+  },
+  "fg-c7f1396022f6": {
+    "averageWeight": 9.5,
+    "unitPrice": 75000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 166
+  },
+  "fg-ba687f613e2c": {
+    "averageWeight": 6.5,
+    "unitPrice": 45000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 167
+  },
+  "fg-48c7041a0af2": {
+    "averageWeight": 6.2,
+    "unitPrice": 44000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 168
+  },
+  "fg-2a2dccddd367": {
+    "averageWeight": 7.2,
+    "unitPrice": 54000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 169
+  },
+  "fg-0d18d2916dce": {
+    "averageWeight": 7.5,
+    "unitPrice": 57000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 170
+  },
+  "fg-b51571e72d1a": {
+    "averageWeight": 9.5,
+    "unitPrice": 75000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 171
+  },
+  "fg-7e9b3ab8bfd6": {
+    "averageWeight": 5.8,
+    "unitPrice": 44000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 172
+  },
+  "fg-98a96f5f6334": {
+    "averageWeight": 5.7,
+    "unitPrice": 57000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 173
+  },
+  "fg-1ef352787503": {
+    "averageWeight": 7.2,
+    "unitPrice": 54000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 174
+  },
+  "fg-ad9bba907020": {
+    "averageWeight": 9.5,
+    "unitPrice": 75000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 175
+  },
+  "fg-5fe21df32ff9": {
+    "averageWeight": 5.8,
+    "unitPrice": 44000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 176
+  },
+  "fg-f46cff030b8b": {
+    "averageWeight": 11.0,
+    "unitPrice": 83000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 177
+  },
+  "fg-8ce761849eb4": {
+    "averageWeight": 14.3,
+    "unitPrice": 108000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 178
+  },
+  "fg-5b255aed52a9": {
+    "averageWeight": 22.0,
+    "unitPrice": 180000.0,
+    "vatApplicable": true,
+    "ledApplicable": false,
+    "marginPercent": 5,
+    "sourceRow": 180
+  }
+}

@@ -45,6 +45,7 @@ SCOPES = {
     'rm-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
     'exchange-rates': (ALL, {'admin', 'accounts'}, list),
+    'finished-cop-settings': (ALL, {'admin', 'accounts'}, dict),
     'commercial-prospects': (COMMERCIAL, COMMERCIAL, list),
     'commercial-company': (ALL, {'admin'}, dict),
     'commercial-terms': (COMMERCIAL, {'admin'}, list),
@@ -258,11 +259,13 @@ def validate_content(key, content, previous, user):
         validate_order_links(content, previous, user)
     if key == 'exchange-rates':
         from datetime import date
+        import math
         for row in content:
             try:
-                date.fromisoformat(row['date'])
+                if date.fromisoformat(row['date']).isoformat() != row['date']:
+                    raise ValueError()
                 rate = row['rate']
-                if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate <= 0:
+                if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0 or rate > 1e12:
                     raise ValueError()
                 if row['currency'] not in {'USD', 'NGN', 'GHS', 'ZAR'} or not isinstance(row['id'], str) or not row['id']:
                     raise ValueError()
@@ -274,6 +277,26 @@ def validate_content(key, content, previous, user):
         current = {row['id']: row for row in content}
         if any(current.get(row['id']) != row for row in previous or []):
             raise serializers.ValidationError('Recorded exchange rates are immutable. Append a new rate.')
+    if key == 'finished-cop-settings':
+        from decimal import Decimal, InvalidOperation
+        from .models import FinishedStockItem
+        if set(content) - set(FinishedStockItem.objects.filter(pk__in=content).values_list('pk', flat=True)):
+            raise serializers.ValidationError('Select an existing finished-goods variant.')
+        for settings in content.values():
+            try:
+                if not isinstance(settings, dict) or set(settings) != {'averageWeight', 'unitPrice', 'vatApplicable', 'ledApplicable', 'marginPercent'}:
+                    raise ValueError()
+                for name in ('averageWeight', 'unitPrice', 'marginPercent'):
+                    value = settings[name]
+                    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                        raise ValueError()
+                    number = Decimal(str(value))
+                    if not number.is_finite() or number < 0 or number > Decimal('1e12') or (name == 'averageWeight' and number == 0) or (name == 'marginPercent' and number > 100):
+                        raise ValueError()
+                if any(not isinstance(settings[name], bool) for name in ('vatApplicable', 'ledApplicable')):
+                    raise ValueError()
+            except (ValueError, InvalidOperation, TypeError, KeyError):
+                raise serializers.ValidationError('Provide positive weight, non-negative price, margin from 0 to 100, and VAT/LED checkboxes.')
     if key == 'quotation-workspace':
         if any(not isinstance(row.get('id'), str) or not isinstance(row.get('lines'), list) or not isinstance(row.get('events'), list) or not isinstance(row.get('responses'), list) for row in content):
             raise serializers.ValidationError('Quotation editor records require IDs, lines, events and responses.')
