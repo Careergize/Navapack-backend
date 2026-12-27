@@ -88,8 +88,8 @@ class DocumentSerializer(serializers.Serializer):
     validityDays = serializers.IntegerField(min_value=0, max_value=3650)
     deliveryDays = serializers.IntegerField(min_value=0, max_value=3650, required=False)
     currency = serializers.RegexField(r'^[A-Z]{3}$')
-    taxRate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=0, max_value=100)
-    taxMode = serializers.ChoiceField(choices=['inclusive', 'exclusive'])
+    taxRate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=0, max_value=100, default=0)
+    taxMode = serializers.ChoiceField(choices=['inclusive', 'exclusive'], default='exclusive')
     discount = serializers.DecimalField(max_digits=16, decimal_places=2, min_value=0)
     company = CompanySerializer()
     customer = CustomerSerializer()
@@ -103,6 +103,8 @@ class DocumentSerializer(serializers.Serializer):
         return value
 
     def validate(self, data):
+        # New quotation snapshots never apply VAT; old approved records remain immutable.
+        data['taxRate'], data['taxMode'] = Decimal('0'), 'exclusive'
         subtotal = sum((money(l['quantity'] * l['unitPrice']) for l in data['lines']), Decimal('0'))
         if data['discount'] > subtotal or subtotal > Decimal('99999999999999.99'):
             raise serializers.ValidationError('Invalid discount or total exceeds supported range.')

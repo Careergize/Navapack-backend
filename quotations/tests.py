@@ -105,11 +105,29 @@ class QuotationTests(APITestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data['document']['lines'][0]['unitPrice'], '1234567890.123456')
 
-    def test_exclusive_tax(self):
+    def test_new_quotation_excludes_vat_even_when_requested(self):
         self.payload['lines'] = [{'description': 'Bag', 'group': '', 'specifications': '', 'quantity': '1', 'unit': 'pcs', 'unitPrice': '100'}]
         self.payload['taxMode'], self.payload['discount'] = 'exclusive', '10'
         response = self.client.post('/api/erp/quotations/', self.payload, format='json')
-        self.assertEqual(response.data['document']['totals']['total'], '106.20')
+        self.assertEqual(response.data['document']['taxRate'], '0')
+        self.assertEqual(response.data['document']['taxMode'], 'exclusive')
+        self.assertEqual(response.data['document']['totals']['tax'], '0.00')
+        self.assertEqual(response.data['document']['totals']['total'], '90.00')
+
+    def test_no_vat_defaults_led_and_pdf(self):
+        from io import BytesIO
+        from pypdf import PdfReader
+        self.payload.pop('taxRate')
+        self.payload.pop('taxMode')
+        self.payload['lines'] = [{'description': 'Bag', 'group': '', 'specifications': '', 'quantity': '1', 'unit': 'pcs', 'unitPrice': '100', 'led': {'selectedAmount': '10', 'vatOnLED': True}}]
+        pk = self.create_quote(False)
+        document = self.client.get(f'/api/erp/quotations/{pk}/').data['document']
+        self.assertEqual(document['totals']['tax'], '0.00')
+        self.assertEqual(document['totals']['led'], '10.00')
+        self.assertEqual(document['totals']['total'], '110.00')
+        pdf = self.client.get(f'/api/erp/quotations/{pk}/pdf/')
+        text = ' '.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf.content)).pages)
+        self.assertNotIn('VAT', text)
 
     def test_extracts_persisted_order_contact_and_line_details(self):
         from erp.models import Customer, Product, SalesOrder, SalesOrderLine

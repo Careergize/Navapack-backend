@@ -165,3 +165,9 @@ uploaded file contents. Store it as restricted data.
 
 Use the same application revision and a separate, migrated database when
 restoring the fixture with Django's loaddata command.
+
+New quotation snapshots and draft saves normalize VAT to zero and price basis to
+exclusive. Supplied legacy VAT fields cannot add VAT to a new quotation. Existing
+approved documents are not rewritten. LED remains separate, without VAT on LED.
+Quotation PDFs omit VAT labels when no VAT is applied. No database migration is
+required for this policy.

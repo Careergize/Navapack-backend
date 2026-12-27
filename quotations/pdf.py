@@ -56,7 +56,7 @@ def build_pdf(document, approved=False):
     if d['documentType'] == 'Proforma Invoice':
         story.append(table([[p('Proforma Invoice - commercial pre-invoice, not a tax/fiscal invoice', small)]], [width]))
     price_basis = 'incl. VAT' if d['taxMode'] == 'inclusive' else 'excl. VAT'
-    headers = ['Item #', 'Particulars', 'Qty', 'Unit', f'Unit Price ({price_basis})', f"Qty x Price ({d['currency']})"]
+    headers = ['Item #', 'Particulars', 'Qty', 'Unit', f'Unit Price ({price_basis})' if Decimal(d['taxRate']) else 'Unit Price', f"Qty x Price ({d['currency']})"]
     rows = [[p(h, bold) for h in headers]]
     for index, line in enumerate(d['lines'], 1):
         desc = [p(line['group'], bold)] if line['group'] else []
@@ -71,7 +71,11 @@ def build_pdf(document, approved=False):
     story.append(items)
     totals = d['totals']
     summary = []
-    for label, key in [('Subtotal (entered price basis)', 'subtotal'), ('Discount (entered price basis)', 'discount'), ('Taxable amount', 'taxableAmount'), (f"VAT {d['taxRate']}% ({d['taxMode']} pricing)", 'tax'), (f"Total Amount inclusive VAT {d['taxRate']}%", 'total')]:
+    summary_fields = [('Subtotal', 'subtotal'), ('Discount', 'discount')]
+    if Decimal(d['taxRate']):
+        summary_fields += [('Taxable amount', 'taxableAmount'), (f"VAT {d['taxRate']}% ({d['taxMode']} pricing)", 'tax')]
+    summary_fields.append(('Total Amount', 'total'))
+    for label, key in summary_fields:
         summary.append(table([[p(label, bold if key == 'total' else normal), p(f"{Decimal(totals[key]):,.2f}", right)]], [width * .79, width * .21]))
     total = Decimal(totals['total'])
     if totals.get('led'):
