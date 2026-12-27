@@ -267,7 +267,7 @@ class SpareOpeningMigrationTests(TransactionTestCase):
             runtime_user=get_user_model().objects.get(pk=user.pk);runtime_user.is_superuser=True;runtime_user.is_active=True;runtime_user.save()
             client=APIClient();client.force_authenticate(runtime_user)
             listing=client.get('/api/erp/spares/');self.assertEqual(listing.status_code,200,listing.data)
-            caps=client.get('/api/erp/spares/capabilities/').data;self.assertTrue(caps['schema_ready']);self.assertFalse(caps['opening_schema_ready']);self.assertFalse(caps['can_open'])
+            caps=client.get('/api/erp/spares/capabilities/').data;self.assertTrue(caps['schema_ready']);self.assertFalse(caps['opening_schema_ready']);self.assertTrue(caps['can_open']);self.assertEqual(caps['opening_policy'],'admin_direct');self.assertFalse(caps['can_request_opening']);self.assertFalse(caps['can_review_opening'])
             self.assertEqual(client.get('/api/erp/spares/opening-requests/').status_code,503)
             executor=MigrationExecutor(connection);executor.migrate(after);apps=executor.loader.project_state(after).apps
             self.assertEqual(apps.get_model('inventory','SpareOpeningRequest').objects.count(),0);self.assertEqual(apps.get_model('inventory','SpareOpeningDecision').objects.count(),0)

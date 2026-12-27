@@ -109,13 +109,14 @@ class CatalogTests(TestCase):
 
     def test_catalog_resolver_and_real_jwt_http_contracts(self):
         from django.urls import resolve
-        from rest_framework_simplejwt.tokens import AccessToken
         for kind, model in [('spares', SpareItem), ('consumables', Consumable)]:
             with self.subTest(kind=kind):
                 self.assertEqual(resolve(f'/api/erp/{kind}/').func.cls.queryset.model, model)
                 self.assertEqual(resolve(f'/api/erp/{kind}/capabilities/').func.actions['get'], 'capabilities')
                 client = APIClient()
-                client.credentials(HTTP_AUTHORIZATION=f'Bearer {AccessToken.for_user(self.actor)}')
+                login = client.post('/api/erp/auth/login/', {'username': self.actor.username, 'password': 'synthetic-password'}, format='json')
+                self.assertEqual(login.status_code, 200, login.data)
+                client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
                 listing = client.get(f'/api/erp/{kind}/', HTTP_ACCEPT='application/json')
                 self.assertEqual(listing.status_code, 200, listing.data)
                 self.assertTrue(listing['Content-Type'].startswith('application/json'))
@@ -131,5 +132,7 @@ class CatalogTests(TestCase):
                 self.assertEqual(reloaded.data['code'], body['code'])
                 self.assertEqual(client.patch(f"/api/erp/{kind}/{saved.data['id']}/", {'description': 'JWT edit'}, format='json').status_code, 200)
                 other = APIClient()
-                other.credentials(HTTP_AUTHORIZATION=f'Bearer {AccessToken.for_user(self.actor)}')
+                other.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
                 self.assertEqual(other.get(f"/api/erp/{kind}/{saved.data['id']}/").data['description'], 'JWT edit')
+                self.assertEqual(client.post('/api/erp/auth/logout/').status_code, 204)
+                self.assertEqual(other.get(f'/api/erp/{kind}/').status_code, 401)

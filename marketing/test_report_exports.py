@@ -83,7 +83,9 @@ class ReportExportTests(TestCase):
         self.assertIn('UGX', workbook['Top Opportunities']['D7'].number_format)
         self.assertEqual(workbook['Top Opportunities']['G7'].value.date(), date(2026, 9, 20))
         self.assertEqual(workbook['Market Intelligence'].max_row, 8)
-        self.assertEqual(workbook['Management Delays'].max_row, 9)
+        delay_rows = list(workbook['Management Delays'].iter_rows(min_row=7, values_only=True))
+        self.assertEqual(len(delay_rows), 5)
+        self.assertCountEqual([row[1] for row in delay_rows], ['Boundary start', 'Boundary end', 'Inside customer', 'Lost inside', 'Won inside'])
         self.assertEqual(workbook['Orders Lost']['A7'].value, 'Lost inside')
         for sheet in workbook:
             self.assertTrue(sheet.freeze_panes)
@@ -173,7 +175,7 @@ class ReportExportTests(TestCase):
                         workbook = load_workbook(BytesIO(content))
                         text = str([list(sheet.values) for sheet in workbook])
                     else:
-                        text = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(content)).pages)
+                        text = ' '.join(' '.join(page.extract_text() or '' for page in PdfReader(BytesIO(content)).pages).split())
                     self.assertIn('Other', text)
                     for excluded in ('Alex', 'Inside customer', 'Lost inside', 'Boundary start'):
                         self.assertNotIn(excluded, text)
@@ -212,7 +214,7 @@ class ReportExportTests(TestCase):
         self.assertEqual(workbook['Top Opportunities']['A7'].data_type, 's')
         self.assertNotIn('\x00', workbook['Top Opportunities']['F7'].value)
         _, content = self.download('pdf')
-        text = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(content)).pages)
+        text = ' '.join(' '.join(page.extract_text() or '' for page in PdfReader(BytesIO(content)).pages).split())
         self.assertIn('<b>Call & confirm</b>', text)
 
     def test_many_reps_and_long_notes_paginate_without_truncating(self):
@@ -244,13 +246,18 @@ class ReportExportTests(TestCase):
             if kind == 'excel':
                 rows = list(load_workbook(BytesIO(content))['Management Delays'].iter_rows(min_row=7, values_only=True))
                 followups = sorted([row for row in rows if row[6] == 'Overdue'], key=lambda row: row[1] != 'Inside customer')
+                self.assertNotIn('Completed followup', [row[1] for row in rows])
+                self.assertNotIn('Other rep overdue', [row[1] for row in rows])
                 self.assertEqual(len(followups), 2)
                 self.assertEqual(followups[0][1], 'Inside customer')
                 self.assertEqual(followups[0][2], self.person.name)
                 self.assertEqual(followups[0][3], 'Overdue follow-up: Call customer')
                 self.assertEqual(followups[0][5].date(), date(2026, 9, 20))
             else:
-                text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(content)).pages)
+                text = ' '.join(' '.join(page.extract_text() or '' for page in PdfReader(BytesIO(content)).pages).split())
+                # A completed follow-up can still be an active sales opportunity.
+                # Check exclusion from the delays section, not the whole report.
+                text = text.split('MANAGEMENT / PRODUCTION / SAMPLE DELAYS TO RESOLVE', 1)[1].split('ORDERS LOST & ROOT CAUSE ANALYSIS', 1)[0]
                 self.assertIn('Overdue follow-up: Call customer', text)
                 self.assertIn('Overdue', text)
                 self.assertNotIn('Other rep overdue', text)
@@ -284,7 +291,7 @@ class ReportExportTests(TestCase):
         self.assertEqual(row[7].date(), date(2026, 9, 16))
         self.assertEqual(row[8].date(), date(2026, 10, 5))
         _, content = self.download('pdf')
-        text = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(content)).pages)
+        text = ' '.join(' '.join(page.extract_text() or '' for page in PdfReader(BytesIO(content)).pages).split())
         self.assertIn('Date Added', text)
 
     @patch('marketing.reports.timezone.localdate', return_value=date(2026, 9, 18))
