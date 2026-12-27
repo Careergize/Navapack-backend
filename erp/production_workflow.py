@@ -337,6 +337,8 @@ def validated_order_total(data):
     total = Decimal(0)
     money = lambda value: Decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     for item in items:
+        if 'vatApplicable' in item and not isinstance(item['vatApplicable'], bool):
+            fail('VAT selection must be true or false for each item.')
         if not item.get('id') or not item.get('itemName') or not item.get('unit') or item.get('fulfillmentSource') not in ('stock', 'manufacturing'):
             fail('Select each item and its stock or manufacturing fulfillment source.')
         total += money(number(item.get('quantity'), True) * number(item.get('unitPrice')))
@@ -354,11 +356,8 @@ def validated_order_total(data):
     discount = money(number(pricing.get('discount', 0)))
     if discount > total or pricing.get('taxMode', 'exclusive') not in ('exclusive', 'inclusive'):
         fail('Check discount and tax treatment.')
-    basis = money(total - discount)
-    net = basis if pricing.get('taxMode') == 'inclusive' else money(basis * (1 + tax / 100))
-    led = sum(number((item.get('ledSnapshot') or {}).get('selectedAmount', 0)) for item in items)
-    led_tax = sum(number(item['ledSnapshot'].get('selectedAmount', 0)) * tax / 100 for item in items if (item.get('ledSnapshot') or {}).get('vatOnLED'))
-    return float(money(net + money(led) + money(led_tax)))
+    from .operational_records import commercial_totals
+    return float(commercial_totals(items, discount, tax, pricing.get('taxMode', 'exclusive'))[2])
 
 
 class Orders(APIView):

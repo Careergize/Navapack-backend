@@ -39,6 +39,8 @@ def quotation_source(data, user):
                     raise ValueError()
             if item.get('specifications', '') != line.get('specifications', ''):
                 raise ValueError()
+            if item.get('vatApplicable') is False:
+                raise serializers.ValidationError('Quoted VAT treatment must match the approved quotation.')
             if item.get('ledSnapshot') != line.get('ledSnapshot'):
                 raise ValueError()
         pricing = data.get('commercialPricing') or {}

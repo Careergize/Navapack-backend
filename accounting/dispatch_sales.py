@@ -86,7 +86,7 @@ def settle_dispatch_sales(content, previous, user):
             if source.get('ledSnapshot'):
                 line['ledSnapshot']['selectedAmount'] = float(money(quantity(source['ledSnapshot']['selectedAmount']) * amount / quantity(source['quantity'],True)))
             lines.append(line)
-            items.append({'itemId':source['id'],'description':source['itemName'],'quantity':float(amount),'unit':source['unit'],'rate':source['unitPrice'],'amount':float(money(amount*quantity(source['unitPrice']))), **({'ledSnapshot':line['ledSnapshot']} if line.get('ledSnapshot') else {})})
+            items.append({'vatApplicable':source.get('vatApplicable', True),'itemId':source['id'],'description':source['itemName'],'quantity':float(amount),'unit':source['unit'],'rate':source['unitPrice'],'amount':float(money(amount*quantity(source['unitPrice']))), **({'ledSnapshot':line['ledSnapshot']} if line.get('ledSnapshot') else {})})
         pricing = order.get('commercialPricing') or {'taxMode':'exclusive','discount':0}
         rate = quantity(order.get('taxRate',0)); mode = pricing['taxMode']
         full_subtotal, full_tax, full_total, full_led = commercial_totals(order['items'],quantity(pricing['discount']),rate,mode)

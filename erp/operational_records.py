@@ -302,11 +302,15 @@ def validate_ledger(content, previous, user):
 
 
 def commercial_totals(lines, discount, rate, mode):
+    require(all('vatApplicable' not in row or isinstance(row['vatApplicable'], bool) for row in lines), 'Item VAT selections must be true or false.')
     subtotal = money(sum((money(quantity(row['quantity']) * quantity(row['unitPrice'])) for row in lines), Decimal(0)))
     discount = money(discount); require(discount <= subtotal and 0 <= rate <= 100, 'Invalid discount/tax.')
-    basis = subtotal - discount; tax = money(basis - money(basis / (1 + rate / 100))) if mode == 'inclusive' else money(basis * rate / 100)
+    basis = subtotal - discount
+    taxable_subtotal = sum((money(quantity(row['quantity']) * quantity(row['unitPrice'])) for row in lines if row.get('vatApplicable') is not False), Decimal(0))
+    taxable_basis = money(basis * taxable_subtotal / subtotal) if subtotal else Decimal(0)
+    tax = money(taxable_basis - money(taxable_basis / (1 + rate / 100))) if mode == 'inclusive' else money(taxable_basis * rate / 100)
     led = money(sum((quantity(row.get('ledSnapshot', {}).get('selectedAmount', 0)) for row in lines), Decimal(0)))
-    led_tax = money(sum((quantity(row.get('ledSnapshot', {}).get('selectedAmount', 0)) * rate / 100 for row in lines if row.get('ledSnapshot', {}).get('vatOnLED')), Decimal(0)))
+    led_tax = money(sum((quantity(row.get('ledSnapshot', {}).get('selectedAmount', 0)) * rate / 100 for row in lines if row.get('vatApplicable') is not False and row.get('ledSnapshot', {}).get('vatOnLED')), Decimal(0)))
     return subtotal, tax + led_tax, money(basis + (0 if mode == 'inclusive' else tax) + led + led_tax), led
 
 
@@ -330,6 +334,7 @@ def validate_invoices(content, previous, user):
         for item in invoice['items']:
             source = next((row for row in expected if row['id'] == item.get('itemId')), None)
             require(source and quantity(item['quantity']) == quantity(source['quantity']) and item['unit'] == source['unit'] and quantity(item['rate']) == quantity(source['unitPrice']), 'Invoice quantities, units and selling prices must match the saved order and dispatches.')
+            require(item.get('vatApplicable', True) == source.get('vatApplicable', True), 'Invoice VAT selections must match the saved order.')
             require(item.get('description') == source['itemName'] and quantity(item.get('amount')) == money(quantity(source['quantity']) * quantity(source['unitPrice'])), 'Invoice descriptions and line amounts must match the order.')
         rate = quantity(order.get('taxRate', 0)); pricing = order.get('commercialPricing')
         require(quantity(invoice['taxRate']) == rate, 'Invoice tax rate must match the order.')

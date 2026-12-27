@@ -175,3 +175,8 @@ required for this policy.
 New quotation saves also discard LED inputs and snapshots, so totals contain only
 entered line prices less discount. Historical saved documents are not rewritten.
 Sales Order levy settings remain separate. No migration is required.
+
+Direct Sales Order items persist a boolean vatApplicable checkbox selection. The
+server applies VAT only to selected lines, apportions discounts proportionally,
+and retains this treatment through dispatch/invoice calculations. Missing flags
+retain legacy order-wide VAT behavior; quotation source snapshots stay protected.
