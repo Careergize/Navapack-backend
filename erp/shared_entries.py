@@ -336,6 +336,9 @@ class SharedEntryDetail(APIView):
             content = body['content']
         except (KeyError, ValueError, TypeError):
             raise serializers.ValidationError('Supply commandId, nonnegative expectedVersion and content.')
+        if key == 'inventory-ledger':
+            from .operational_records import normalize_stock_receipt_references
+            content = normalize_stock_receipt_references(content, request.user)
         digest = canonical(content)
         stored_key = f'{key}:{request.user.pk}' if key == 'quotation-workspace' else key
         try:

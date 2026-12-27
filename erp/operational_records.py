@@ -215,6 +215,22 @@ def order_line(order_id, item_id):
     return order, line
 
 
+def normalize_stock_receipt_references(content, user):
+    """Recover old pending admin receipts with a stable, auditable system reference."""
+    if user.effective_role != 'admin' or not isinstance(content, dict) or not isinstance(content.get('movements'), list):
+        return content
+    from copy import deepcopy
+    result = deepcopy(content)
+    for row in result['movements']:
+        if not isinstance(row, dict):
+            continue
+        if (row.get('type') == 'IN' and isinstance(row.get('id'), str) and row['id'].strip()
+                and not any(row.get(key) for key in ('dispatchId', 'jobCardId', 'manufacturingItemId', 'purchaseOrderId', 'goodsReceivedNoteId', 'stockApprovalId', 'qualityReleaseId'))
+                and (row.get('reference') is None or isinstance(row.get('reference'), str) and not row['reference'].strip())):
+            row['reference'] = 'SIN-' + row['id'].strip()
+    return result
+
+
 def validate_ledger(content, previous, user):
     authorize(user, 'dispatch' if content.get('dispatches') != (previous or {}).get('dispatches', []) or content.get('allocations') != (previous or {}).get('allocations', []) else 'stock-receipt')
     require(set(content) == {'movements', 'allocations', 'dispatches'}, 'Invalid finished-goods ledger.')
@@ -245,7 +261,8 @@ def validate_ledger(content, previous, user):
             require(sum((quantity(m['quantity']) for m in movements.values() if m.get('stockApprovalId') == row['stockApprovalId']), Decimal(0)) <= quantity(release['acceptedQuantity']), 'Receipts exceed the total accepted quantity of this authorized lot.')
             require(row['unit'] == release.get('unit', release['subject'].get('unit')) and any(r['id'] == row.get('qualityReleaseId') and r['inspectionId'] == release['inspectionId'] and r['purpose'] == 'quality' for r in qc['releases']), 'Receipt requires the exact quality-release reference and output unit.')
         else:
-            require(user.effective_role in ('admin', 'store_keeper') and row.get('reference'), 'Store/Admin and an explicit reference are required for manual stock movements.')
+            require(user.effective_role in ('admin', 'store_keeper'), 'Only Store/Admin can record manual stock movements.')
+            require(isinstance(row.get('reference'), str) and row['reference'].strip(), 'A reference is required for this stock movement.')
             if row['type'] == 'IN':
                 require(user.effective_role == 'admin', 'Only Admin records unbatched opening/reference receipts.')
                 require(not any(i['subject'].get('productId') == str(product.pk) and i['status'] != 'Approved/Released' for i in qc['inspections']), 'A QC hold prevents manual receipt for this product.')
