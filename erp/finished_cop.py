@@ -39,6 +39,9 @@ def calculate_cop(quantity, unit, settings, rate):
     qty, weight, price = dec(quantity), dec(settings.get('averageWeight')), dec(settings.get('unitPrice'))
     if unit.lower() == 'kg':
         weight = Decimal(1)
+    elif weight is not None and weight <= 0:
+        # Zero weight in the source sheet is an unrecorded conversion, not a weightless carton.
+        weight = None
     vat = settings.get('vatApplicable', True)
     led_applies = settings.get('ledApplicable', False)
     margin_percent = dec(settings.get('marginPercent'))

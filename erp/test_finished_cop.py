@@ -39,6 +39,9 @@ class COPCalculationTests(SimpleTestCase):
         settings = {'averageWeight': 7.2, 'unitPrice': 76000, 'vatApplicable': True, 'ledApplicable': True, 'marginPercent': 10}
         self.assertIsNone(calculate_cop(9, 'ctn', settings, None)['cop'])
         self.assertEqual(calculate_cop(0, 'ctn', settings, {'rate': 3700})['totalCOP'], '0.00')
+        missing_weight = calculate_cop(9, 'ctn', {**settings, 'averageWeight': 0}, {'rate': 3700})
+        self.assertIsNone(missing_weight['totalKG'])
+        self.assertIn('Average weight', missing_weight['missing'])
 
     def test_rate_selection_and_reference_does_not_import_stock_or_fx(self):
         rates = [{'currency':'USD','date':'2026-12-01','rate':3700}, {'currency':'USD','date':'2026-12-21','rate':3800}, {'currency':'USD','date':'2026-12-01','rate':3750}]
