@@ -171,3 +171,7 @@ exclusive. Supplied legacy VAT fields cannot add VAT to a new quotation. Existin
 approved documents are not rewritten. LED remains separate, without VAT on LED.
 Quotation PDFs omit VAT labels when no VAT is applied. No database migration is
 required for this policy.
+
+New quotation saves also discard LED inputs and snapshots, so totals contain only
+entered line prices less discount. Historical saved documents are not rewritten.
+Sales Order levy settings remain separate. No migration is required.

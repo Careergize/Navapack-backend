@@ -114,7 +114,7 @@ class QuotationTests(APITestCase):
         self.assertEqual(response.data['document']['totals']['tax'], '0.00')
         self.assertEqual(response.data['document']['totals']['total'], '90.00')
 
-    def test_no_vat_defaults_led_and_pdf(self):
+    def test_no_vat_or_led_in_new_quotations_and_pdf(self):
         from io import BytesIO
         from pypdf import PdfReader
         self.payload.pop('taxRate')
@@ -123,11 +123,14 @@ class QuotationTests(APITestCase):
         pk = self.create_quote(False)
         document = self.client.get(f'/api/erp/quotations/{pk}/').data['document']
         self.assertEqual(document['totals']['tax'], '0.00')
-        self.assertEqual(document['totals']['led'], '10.00')
-        self.assertEqual(document['totals']['total'], '110.00')
+        self.assertNotIn('led', document['totals'])
+        self.assertNotIn('led', document['lines'][0])
+        self.assertNotIn('ledSnapshot', document['lines'][0])
+        self.assertEqual(document['totals']['total'], '100.00')
         pdf = self.client.get(f'/api/erp/quotations/{pk}/pdf/')
         text = ' '.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf.content)).pages)
         self.assertNotIn('VAT', text)
+        self.assertNotIn('LED', text)
 
     def test_extracts_persisted_order_contact_and_line_details(self):
         from erp.models import Customer, Product, SalesOrder, SalesOrderLine

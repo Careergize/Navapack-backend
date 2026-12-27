@@ -103,7 +103,7 @@ class DocumentSerializer(serializers.Serializer):
         return value
 
     def validate(self, data):
-        # New quotation snapshots never apply VAT; old approved records remain immutable.
+        # New quotation snapshots never apply VAT/LED; approved history remains immutable.
         data['taxRate'], data['taxMode'] = Decimal('0'), 'exclusive'
         subtotal = sum((money(l['quantity'] * l['unitPrice']) for l in data['lines']), Decimal('0'))
         if data['discount'] > subtotal or subtotal > Decimal('99999999999999.99'):
@@ -111,27 +111,13 @@ class DocumentSerializer(serializers.Serializer):
         basis = money(subtotal - data['discount'])
         rate = data['taxRate'] / 100
         for line in data['lines']:
+            line.pop('led', None)
+            line.pop('ledSnapshot', None)
             line['lineTotal'] = str(money(line['quantity'] * line['unitPrice']))
             line['unitPriceInclVat'] = str(line['unitPrice'] if data['taxMode'] == 'inclusive' else (line['unitPrice'] * (1 + rate)).quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP))
         net = money(basis / (1 + rate)) if data['taxMode'] == 'inclusive' else basis
         tax = money(basis - net) if data['taxMode'] == 'inclusive' else money(net * rate)
         data['totals'] = {'subtotal': str(subtotal), 'discount': str(data['discount']), 'taxableAmount': str(net), 'tax': str(tax), 'total': str(basis if data['taxMode'] == 'inclusive' else money(net + tax))}
-        levy = Decimal(0)
-        levy_tax = Decimal(0)
-        for line in data['lines']:
-            snapshot = line.get('ledSnapshot') or line.get('led') or {}
-            if not isinstance(snapshot, dict):
-                raise serializers.ValidationError('LED must contain a valid snapshot.')
-            if snapshot.get('applies') and snapshot.get('selectedAmount') is None:
-                raise serializers.ValidationError('LED requires an applied snapshot.')
-            if snapshot.get('selectedAmount') is not None:
-                amount = serializers.DecimalField(max_digits=16, decimal_places=2, min_value=0).run_validation(snapshot['selectedAmount'])
-                levy += amount
-                if snapshot.get('vatOnLED'):
-                    levy_tax += amount * rate
-        if levy:
-            taxable_levy = sum((money((line.get('ledSnapshot') or line.get('led') or {}).get('selectedAmount', 0)) for line in data['lines'] if (line.get('ledSnapshot') or line.get('led') or {}).get('vatOnLED')), Decimal(0))
-            data['totals'].update(led=str(money(levy)), ledTax=str(money(levy_tax)), taxableAmount=str(money(net + taxable_levy)), tax=str(money(tax + levy_tax)), total=str(money(Decimal(data['totals']['total']) + levy + money(levy_tax))))
         data['validUntil'] = data['date'] + timedelta(days=data['validityDays'])
         return data
 
