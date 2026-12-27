@@ -288,6 +288,8 @@ def validate_content(key, content, previous, user):
                     raise ValueError()
                 for name in ('averageWeight', 'unitPrice', 'marginPercent'):
                     value = settings[name]
+                    if value is None:
+                        continue  # Missing COP inputs stay unknown while item details can still be edited.
                     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
                         raise ValueError()
                     number = Decimal(str(value))
