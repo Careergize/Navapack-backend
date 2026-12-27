@@ -1,4 +1,5 @@
 """In-house waste delivery register and monthly valuation."""
+from navapackbackend.date_display import display_date
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import re
@@ -149,7 +150,7 @@ class InhouseWasteReport(APIView):
         columns = [*FIELDS[:4], 'hdpeTotal', *FIELDS[4:7], 'ldpeTotal', 'pp', 'ppTotal', 'total']
         headers = ['Date', *LABELS[:4], 'HDPE Total kg', *LABELS[4:7], 'LDPE Total kg', LABELS[7], 'PP Total kg', 'Total kg', 'Status', 'Notes', 'Correction / void reason']
         rows = [['Inhouse Waste Delivery Sheet - ' + data['month']], headers]
-        rows += [[r['date'], *[Decimal(r[f]) for f in columns], r['status'], r['notes'], r['correctionReason']] for r in data['entries']]
+        rows += [[display_date(r['date']), *[Decimal(r[f]) for f in columns], r['status'], r['notes'], r['correctionReason']] for r in data['entries']]
         rows += [['Active totals', *[Decimal(data['totals'][f]) for f in columns]]]
         # Insert custom item columns before the status/notes columns.
         offset = 1 + len(columns)

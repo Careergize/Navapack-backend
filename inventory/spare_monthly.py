@@ -1,6 +1,6 @@
 """Date-based spare balances and explicit effective-date unit prices."""
 from calendar import monthrange
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, localcontext
 from io import BytesIO
 from django.utils import timezone
@@ -109,7 +109,7 @@ def export_ledger(report):
     detail.append(['Undated legacy rows are included and flagged; recorded timestamp does not replace their missing business date.'])
     detail.append(['Code', 'Spare item', 'Date', 'Type', 'Quantity', 'Unit', 'Unit price', 'Reference', 'Recorded at', 'Remarks'])
     for row in report['transactions']:
-        detail.append([row['item_code'], row['item_name'], date.fromisoformat(row['date']) if row['date'] else None, row['type'], Decimal(row['quantity']), row['unit'], Decimal(row['unit_price']) if row['unit_price'] is not None else None, row['reference'], row['recorded_at'], row['remarks']])
+        detail.append([row['item_code'], row['item_name'], date.fromisoformat(row['date']) if row['date'] else None, row['type'], Decimal(row['quantity']), row['unit'], Decimal(row['unit_price']) if row['unit_price'] is not None else None, row['reference'], datetime.fromisoformat(row['recorded_at']).strftime('%d/%m/%Y %H:%M:%S %z'), row['remarks']])
     for ws, header, numeric, dates in [(sheet, 5, [6, 7, 8, 9, 10, 12], [5, 11]), (detail, 3, [5, 7], [3])]:
         ws.freeze_panes = f'C{header + 1}'
         ws.auto_filter.ref = f'A{header}:{get_column_letter(ws.max_column)}{ws.max_row}'
@@ -128,7 +128,7 @@ def export_ledger(report):
                 if cell.row > header and ((ws == sheet and cell.column in [10, 12]) or (ws == detail and cell.column == 7)):
                     cell.number_format = '#,##0.00'
                 if cell.row > header and cell.column in dates:
-                    cell.number_format = 'dd-mmm-yyyy'
+                    cell.number_format = 'dd/mm/yyyy'
         for cell in ws[header]:
             cell.fill = PatternFill('solid', fgColor='E2E8F0')
             cell.font = Font(name='Calibri', bold=True, size=11)

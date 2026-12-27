@@ -1,5 +1,6 @@
 """Customer-owned labour-job material receipts and returns, in kg."""
 
+from navapackbackend.date_display import display_date
 from datetime import date
 
 from decimal import Decimal
@@ -216,7 +217,7 @@ def tables(data):
 
         rows = [['Material ' + direction + ' â€” ' + data['month']], ['Date', 'Customers', 'Material Type', 'Color', 'Qty ' + direction + ' kg', 'Status', 'Notes', 'Correction / void reason', 'Record ID']]
 
-        rows += [[r['date'], r['customer'], r['material'], r['color'], Decimal(r['quantity']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries'] if r['direction'] == direction]
+        rows += [[display_date(r['date']), r['customer'], r['material'], r['color'], Decimal(r['quantity']), r['status'], r['notes'], r['correctionReason'], r['id']] for r in data['entries'] if r['direction'] == direction]
 
         sheets.append(('Material ' + direction, rows))
 

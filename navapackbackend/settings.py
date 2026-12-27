@@ -17,6 +17,8 @@ SECRET_KEY = os.environ.get(
     "django-insecure-change-this-secret-key-before-production"
 )
 
+ERP_DATABASE_BACKUP_ENABLED = os.environ.get('ERP_DATABASE_BACKUP_ENABLED', '').lower() == 'true'
+
 DEBUG = os.environ.get("DEBUG", "False").lower() == "true"
 
 # IMPORTANT: In production, set the ALLOWED_HOSTS env var explicitly, e.g.:
@@ -172,6 +174,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # =========================================================
 
 LANGUAGE_CODE = "en-us"
+FORMAT_MODULE_PATH = "navapackbackend.formats"
 
 TIME_ZONE = os.environ.get("TIME_ZONE", "UTC")
 

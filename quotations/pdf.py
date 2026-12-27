@@ -1,3 +1,4 @@
+from navapackbackend.date_display import display_date
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -48,7 +49,7 @@ def build_pdf(document, approved=False):
         image.hAlign = 'LEFT'
         company_block.extend([image, Spacer(1, 4 * mm)])
     company_block.extend([p(company['tradingName'], bold), p(f"(REGD. NAME: {company['legalName']})", small), p(company['address']), p(f"Mob: {company['telephone']}"), p(company['email']), p(f"TIN: {company['tin']}", bold)])
-    meta = [p(f"Date: {d['date']}"), p(f"No: {d['number']}  / Rev {d['revision']}", bold), p(f"Validity: {d['validityDays']} days"), p(f"Delivery: {str(d['deliveryDays']) + ' days' if 'deliveryDays' in d else d['terms']['deliveryPeriod'] or 'To be agreed'}"), Spacer(1, 5 * mm), p('To:', bold), p(customer['name'], bold), p(customer['billingAddress']), Spacer(1, 3 * mm), p(f"ATTN: {customer['contactPerson']}", bold), p(f"Phone: {customer['telephone']}"), p(f"Email: {customer['email']}")]
+    meta = [p(f"Date: {display_date(d['date'])}"), p(f"No: {d['number']}  / Rev {d['revision']}", bold), p(f"Validity: {d['validityDays']} days"), p(f"Delivery: {str(d['deliveryDays']) + ' days' if 'deliveryDays' in d else d['terms']['deliveryPeriod'] or 'To be agreed'}"), Spacer(1, 5 * mm), p('To:', bold), p(customer['name'], bold), p(customer['billingAddress']), Spacer(1, 3 * mm), p(f"ATTN: {customer['contactPerson']}", bold), p(f"Phone: {customer['telephone']}"), p(f"Email: {customer['email']}")]
     story.append(table([[company_block, meta]], [width * .54, width * .46]))
     if not approved:
         story.append(table([[p('DRAFT - NOT APPROVED FOR SENDING', center)]], [width]))

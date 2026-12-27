@@ -3,6 +3,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from accounts.integrated_auth import ERPRefreshView as TokenRefreshView, ERPLogoutView as TokenBlacklistView
 from accounts.views import LoginView, MeView
+from accounts.database_backup import DatabaseBackup
 from accounts.applications import ApplicationsView, FinanceLaunchView
 from accounts.management_api import RoleViewSet, ManagedUserViewSet
 from erp.views import CustomerViewSet, SupplierViewSet, ProductViewSet, SalesOrderViewSet, JobCardViewSet, UnitViewSet, health
@@ -40,6 +41,7 @@ router.register('users', ManagedUserViewSet)
 from erp.job_drafts import JobDraftAPI, JobDraftDetail, JobDraftHistory
 
 urlpatterns = [
+    path('management/database-backup/', DatabaseBackup.as_view()),
     path('finance/', include('finance_gateway.urls')),
     path('sales/', include('erp.sales_urls')),
     path('accounting/', include('accounting.urls')),

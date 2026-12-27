@@ -135,7 +135,7 @@ class ReportExportTests(TestCase):
         self.assertTrue(content.startswith(b'%PDF-'))
         reader = PdfReader(BytesIO(content))
         text = '\n'.join(page.extract_text() for page in reader.pages)
-        for expected in ('NAVAPACK', 'CRM REPORT', '01 September 2026 - 30 September 2026',
+        for expected in ('NAVAPACK', 'CRM REPORT', '01/09/2026 - 30/09/2026',
             'SALES PERFORMANCE', 'TOP ACTIVE SALES OPPORTUNITIES',
             'COMPETITOR / RAW MATERIAL / PRICE INTELLIGENCE',
             'MANAGEMENT / PRODUCTION / SAMPLE DELAYS TO RESOLVE', 'ORDERS LOST & ROOT CAUSE ANALYSIS',

@@ -141,9 +141,9 @@ def excel_report(report):
         sheet.cell(1, 1).fill = PatternFill('solid', fgColor='F8CBAD')
         sheet.row_dimensions[1].height = 32
         sheet.cell(2, 1, 'From Date:')
-        sheet.cell(2, 2, report['start_date']).number_format = 'dd mmm yyyy'
+        sheet.cell(2, 2, report['start_date']).number_format = 'dd/mm/yyyy'
         sheet.cell(3, 1, 'To Date:')
-        sheet.cell(3, 2, report['end_date']).number_format = 'dd mmm yyyy'
+        sheet.cell(3, 2, report['end_date']).number_format = 'dd/mm/yyyy'
         sheet.merge_cells(start_row=5, start_column=1, end_row=5, end_column=count)
         sheet.cell(5, 1, title).font = Font(bold=True, size=12, color='243447')
         sheet.row_dimensions[5].height = 25
@@ -170,7 +170,7 @@ def excel_report(report):
                 if row_number % 2:
                     cell.fill = PatternFill('solid', fgColor='F2F6FA')
                 if kind == 'date':
-                    cell.number_format = 'dd mmm yyyy'
+                    cell.number_format = 'dd/mm/yyyy'
                 elif kind == 'money' or (kind == 'number' and row.get('_currency')):
                     cell.number_format = '"UGX "#,##0.00;[Red]("UGX "#,##0.00)'
                 elif kind == 'number':
@@ -183,7 +183,7 @@ def excel_report(report):
                 cell = sheet.cell(r, index)
                 value = cell.value
                 if isinstance(value, date):
-                    text = value.strftime('%d %b %Y')
+                    text = value.strftime('%d/%m/%Y')
                 elif isinstance(value, (int, float)):
                     text = f'UGX {value:,.2f}' if 'UGX' in cell.number_format else f'{value:,}'
                 else:
@@ -244,7 +244,7 @@ def pdf_report(report):
     output = BytesIO()
     document = SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=30, rightMargin=30,
         topMargin=32, bottomMargin=36, title='NAVAPACK CRM REPORT', author='NAVAPACK')
-    period = f'{report["start_date"]:%d %B %Y} - {report["end_date"]:%d %B %Y}'
+    period = f'{report["start_date"]:%d/%m/%Y} - {report["end_date"]:%d/%m/%Y}'
     story = []
 
     def paragraph(value, style=normal):
@@ -259,7 +259,7 @@ def pdf_report(report):
                 if value is None or value == '':
                     value = '-'
                 elif isinstance(value, date):
-                    value = value.strftime('%d %b %Y')
+                    value = value.strftime('%d/%m/%Y')
                 elif kind == 'money' or (kind == 'number' and row.get('_currency')):
                     value = f'UGX {value:,.2f}'
                 elif kind == 'number':

@@ -1,4 +1,5 @@
 """Read-only posted voucher download using the existing ReportLab dependency."""
+from navapackbackend.date_display import display_date
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -55,10 +56,10 @@ def voucher_pdf(data, company, reporting_currency, as_of):
     title=data.get('voucherTypeName') or NAMES.get(data['kind'],data['kind'])
     status='REVERSED' if data.get('reversed') else 'POSTED REVERSAL' if data.get('reversalOf') else 'POSTED'
     story=[p('ACCOUNTING VOUCHER',small),p(company,heading),Spacer(1,8),p(title,strong),p(data['number'],heading),
-           p(f"Date: {data['date']}  |  Status: {status}  |  Record ID: {data['id']}",small),Spacer(1,14)]
+           p(f"Date: {display_date(data['date'])}  |  Status: {status}  |  Record ID: {data['id']}",small),Spacer(1,14)]
     fields=[['Party / particulars',data.get('partyName') or 'Company account'],['Cost category',data.get('costCategoryName') or 'Uncategorised'],
             ['Voucher amount',f"{data['currency']} {amount(data['total'])}"],['Saved exchange rate',f"{data.get('fx','1')} {reporting_currency} per 1 {data['currency']}"],
-            ['Balances as of',str(as_of)]]
+            ['Balances as of',display_date(as_of)]]
     if data.get('outstanding') is not None:fields.append(['Outstanding invoice / bill',f"{data['currency']} {amount(data['outstanding'])}"])
     if data.get('unallocated') is not None:fields.append(['Unallocated receipt / payment',f"{data['currency']} {amount(data['unallocated'])}"])
     if data.get('reversalOf'):fields.append(['Reversal of record',data['reversalOf']])

@@ -152,3 +152,16 @@ option copies its weight and price into a bag entry; later option edits do not
 reprice saved entries. Entries without a saved bag weight retain the original
 40 kg default. Reports and Excel separate bag sizes and sum actual entry weights.
 This uses versioned shared entries and requires no database migration.
+
+## Download a database backup
+
+Set ERP_DATABASE_BACKUP_ENABLED=true in the backend service environment and
+restart Django. Serve the ERP over HTTPS. An ERP superuser can open Masters,
+expand Database backup, and confirm their password to download a Django
+.json.gz fixture. The server reads its configured database. No inbound
+database access is needed. The archive contains sensitive records and password
+hashes. It excludes login sessions and tokens, environment configuration, and
+uploaded file contents. Store it as restricted data.
+
+Use the same application revision and a separate, migrated database when
+restoring the fixture with Django's loaddata command.
