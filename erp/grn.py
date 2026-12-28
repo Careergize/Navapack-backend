@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
@@ -6,6 +6,7 @@ from rest_framework.exceptions import APIException
 from .models import GoodsReceivedNote, GoodsReceivedLine, PurchaseOrder, PurchaseOrderLine
 from .views import DraftRecordViewSet
 from .finished_stock import item_label
+from quotations.from_order import COMPANY
 
 
 class GRNLineSerializer(serializers.ModelSerializer):
@@ -38,16 +39,47 @@ class GRNLineSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class GRNPrintFields(serializers.Serializer):
+    reference = serializers.CharField(max_length=250, allow_blank=True, required=False)
+    reference_date = serializers.DateField(allow_null=True, required=False)
+    other_references = serializers.CharField(max_length=500, allow_blank=True, required=False)
+    consignee_name = serializers.CharField(max_length=250, allow_blank=True, required=False)
+    consignee_address = serializers.CharField(max_length=1000, allow_blank=True, required=False)
+    consignee_tax_id = serializers.CharField(max_length=50, allow_blank=True, required=False)
+    consignee_contact = serializers.CharField(max_length=250, allow_blank=True, required=False)
+
+
 class GRNSerializer(serializers.ModelSerializer):
     request_id = serializers.UUIDField()
     lines = GRNLineSerializer(many=True, allow_empty=False, max_length=100)
     po_number = serializers.CharField(source='purchase_order.number', read_only=True)
+    print_fields = GRNPrintFields(required=False, write_only=True)
+    print_details = serializers.SerializerMethodField()
+
+    def get_print_details(self, note):
+        order = note.purchase_order
+        result = {
+            'company': {key: COMPANY[key] for key in ('legalName', 'address', 'tin', 'email', 'telephone')},
+            'supplier_address': order.supplier_address, 'supplier_contact': order.supplier_contact,
+            'currency': order.currency, 'reference': order.supplier_reference or order.number,
+            'reference_date': order.order_date.isoformat(),
+            'consignee_name': COMPANY['legalName'], 'consignee_address': order.delivery_address or COMPANY['address'],
+            'consignee_tax_id': COMPANY['tin'], 'consignee_contact': COMPANY['email'],
+        }
+        result.update(note.print_snapshot)
+        rates = result.get('rates', {})
+        lines = []
+        for row in note.lines.all():
+            rate = Decimal(rates.get(str(row.purchase_line_id), str(row.purchase_line.unit_price)))
+            amount = (row.quantity_received * rate).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            lines.append({'rate': str(rate), 'amount': str(amount)})
+        return {**result, 'lines': lines, 'total': str(sum((Decimal(row['amount']) for row in lines), Decimal('0')))}
 
     class Meta:
         model = GoodsReceivedNote
         fields = ('id', 'number', 'request_id', 'purchase_order', 'po_number', 'receipt_date',
                   'supplier_name', 'received_by', 'receiver_name', 'authorized_person', 'notes',
-                  'lines', 'created_at', 'updated_at')
+                  'lines', 'print_fields', 'print_details', 'created_at', 'updated_at')
         read_only_fields = ('number', 'supplier_name', 'received_by', 'receiver_name', 'created_at', 'updated_at')
 
     def validate(self, attrs):
@@ -66,14 +98,28 @@ class GRNSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         lines = sorted(validated_data.pop('lines'), key=lambda row: row['purchase_line'].pk)
         order = PurchaseOrder.objects.select_for_update().get(pk=validated_data['purchase_order'].pk)
+        print_fields = validated_data.pop('print_fields', {})
+        if 'reference_date' in print_fields and print_fields['reference_date'] is not None:
+            print_fields['reference_date'] = print_fields['reference_date'].isoformat()
         actor = validated_data['received_by']
+        print_snapshot = {
+            'company': {key: COMPANY[key] for key in ('legalName', 'address', 'tin', 'email', 'telephone')},
+            'supplier_address': order.supplier_address, 'supplier_contact': order.supplier_contact,
+            'currency': order.currency, 'reference': order.supplier_reference or order.number,
+            'reference_date': order.order_date.isoformat(),
+            'consignee_name': COMPANY['legalName'], 'consignee_address': order.delivery_address or COMPANY['address'],
+            'consignee_tax_id': COMPANY['tin'], 'consignee_contact': COMPANY['email'],
+            **print_fields,
+            'entered': print_fields,
+            'rates': {str(row['purchase_line'].pk): str(row['purchase_line'].unit_price) for row in lines},
+        }
         note, created = GoodsReceivedNote.objects.get_or_create(request_id=validated_data['request_id'], defaults={
-            **validated_data, 'supplier_name': order.supplier_name,
+            **validated_data, 'print_snapshot': print_snapshot, 'supplier_name': order.supplier_name,
             'receiver_name': (actor.get_full_name() or actor.username)[:200]})
         if not created:
             previous = [{key: getattr(row, key) for key in ('purchase_line', 'quantity_received', 'damaged_quantity', 'missing_quantity', 'remarks')}
                         for row in note.lines.select_related('purchase_line').order_by('purchase_line_id')]
-            if any(getattr(note, key) != value for key, value in validated_data.items()) or previous != lines:
+            if any(getattr(note, key) != value for key, value in validated_data.items()) or previous != lines or note.print_snapshot.get('entered', {}) != print_fields:
                 error = APIException('This GRN request was already saved with different details. Reload before recording another receipt.')
                 error.status_code = 409
                 raise error

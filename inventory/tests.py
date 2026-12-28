@@ -35,6 +35,24 @@ class InventoryTests(APITestCase):
         self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', invalid, format='json').status_code, 400)
         self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', {**self.entry, 'sourceCategory': 'LOCAL'}, format='json').status_code, 400)
 
+    def test_receipt_retains_costing_snapshot_on_replay(self):
+        from erp.models import SharedEntry
+
+        costing = SharedEntry.objects.create(key='rm-prices', updated_by=self.user, content=[
+            {'id': 'cost-1', 'label': 'Exact Grade', 'bagPrice': 750, 'bagWeight': 25,
+             'vatPercent': None, 'ledtUgxPerKg': None},
+        ])
+        entry = {**self.entry, 'movementType': 'IN', 'sourceCategory': 'LOCAL', 'costingId': 'cost-1'}
+        response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['costingId'], 'cost-1')
+        costing.content[0]['bagPrice'] = 900
+        costing.save()
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', entry, format='json').status_code, 200)
+        self.assertEqual(RawMovement.objects.get(pk=entry['id']).costing_snapshot['row']['bagPrice'], 750)
+        mismatch = {**entry, 'id': str(uuid4()), 'sourceCategory': 'IMPORTED'}
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', mismatch, format='json').status_code, 400)
+
     def test_bag_receipt_posts_kilograms_and_preserves_packaging(self):
         entry = {**self.entry, 'movementType': 'IN', 'quantity': 250, 'bagCount': 10, 'kgPerBag': '25'}
         response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')

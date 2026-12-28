@@ -238,6 +238,7 @@ class GoodsReceivedNote(Record):
     receiver_name = models.CharField(max_length=200, editable=False)
     authorized_person = models.CharField(max_length=200, blank=True)
     notes = models.TextField(blank=True)
+    print_snapshot = models.JSONField(default=dict, blank=True)
 
 
 class GoodsReceivedLine(Record):
