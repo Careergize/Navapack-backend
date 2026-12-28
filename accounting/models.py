@@ -39,6 +39,8 @@ class Book(models.Model):
     closed_through = models.DateField(null=True, blank=True)
     valuation = models.CharField(max_length=20, default='weighted-average')
     led_account = models.CharField(max_length=30, blank=True)
+    feature_settings = models.JSONField(default=dict, blank=True)
+    feature_version = models.PositiveIntegerField(default=0)
     created_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
 
 
@@ -47,6 +49,8 @@ class AccountGroup(models.Model):
     objects = ScopedManager()
     all_objects = models.Manager()
     name = models.CharField(max_length=150)
+    alias = models.CharField(max_length=150, blank=True)
+    pnl_section = models.CharField(max_length=24, blank=True)
     kind = models.CharField(max_length=12, choices=[(v, v) for v in ['asset', 'liability', 'equity', 'income', 'expense']])
     parent = models.ForeignKey('self', null=True, blank=True, related_name='children', on_delete=models.PROTECT)
 
@@ -99,6 +103,7 @@ class Account(models.Model):
     pnl_section = models.CharField(max_length=24, blank=True, default='', choices=[('', 'Unclassified'), ('sales','Sales'), ('cost_of_sales','Cost of goods sold'), ('direct_expense','Direct expenses'), ('indirect_expense','Indirect expenses'), ('other_income','Indirect income')])
     code = models.CharField(max_length=30, primary_key=True)
     name = models.CharField(max_length=150)
+    alias = models.CharField(max_length=150, blank=True)
     kind = models.CharField(max_length=12, choices=[(v, v) for v in ['asset', 'liability', 'equity', 'income', 'expense']])
     cash = models.BooleanField(default=False)
     is_current = models.BooleanField(default=False)
@@ -120,6 +125,7 @@ class Party(models.Model):
     tax_registration = models.CharField(max_length=50,blank=True)
     contact = models.CharField(max_length=200,blank=True)
     name = models.CharField(max_length=200)
+    alias = models.CharField(max_length=150, blank=True)
     kind = models.CharField(max_length=10, choices=[('customer', 'Customer'), ('supplier', 'Supplier')])
     source = models.CharField(max_length=100, unique=True, null=True)
     group = models.ForeignKey(AccountGroup, null=True, blank=True, on_delete=models.PROTECT, related_name='parties')

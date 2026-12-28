@@ -26,9 +26,9 @@ class Bootstrap(AccountingAPIView):
         from .models import CostCentre
         from erp.models import Customer
         return Response({'book': {'id':b.pk,'company':b.company,'currency':b.currency,'startDate':str(b.start_date),'fiscalMonth':b.fiscal_month,'valuation':b.valuation,'ledAccount':b.led_account,'closedThrough':str(b.closed_through) if b.closed_through else ''} if b else None,
-            'accounts':list(Account.objects.order_by('code').values('code','name','kind','cash','control','is_current','group_id','pnl_section')),
-            'parties':list(Party.objects.order_by('name').values('id','name','kind','source','group_id')),
-            'groups':list(AccountGroup.objects.order_by('name').values('id','name','kind','parent_id')),
+            'accounts':list(Account.objects.order_by('code').values('code','name','alias','kind','cash','control','is_current','group_id','pnl_section')),
+            'parties':list(Party.objects.order_by('name').values('id','name','alias','kind','source','group_id','gstin','tax_registration','contact')),
+            'groups':list(AccountGroup.objects.order_by('name').values('id','name','alias','kind','parent_id','pnl_section')),
             'costCentres':list(CostCentre.objects.values('id','name','category_id','parent_id')),
             'costCategories':list(CostCategory.objects.order_by('name').values('id','name')),
             'currencies':list(Currency.objects.order_by('code').values('code','name','symbol','decimal_places','show_in_millions','suffix_symbol','space_between','decimal_word','words_decimal_places')),
@@ -63,6 +63,12 @@ class Masters(AccountingAPIView):
     def post(self, request, kind):
         access(request.user, write=True)
         p = request.data
+        metadata = {}
+        if kind in {'accounts','parties'}:
+            for key,limit in [('alias',150)]+([('gstin',15),('tax_registration',50),('contact',200)] if kind=='parties' else []):
+                value = p.get(key,'')
+                require(isinstance(value,str) and len(value)<=limit, f'{key} is too long or invalid.')
+                metadata[key] = value.strip()
         if kind == 'parties':
             require(p.get('kind') in {'customer','supplier'}, 'Select customer or supplier.')
             group = master_group(p, 'asset' if p['kind']=='customer' else 'liability')
@@ -79,9 +85,9 @@ class Masters(AccountingAPIView):
                 obj=Party.objects.filter(source=f'customer:{canonical.pk}').first() if canonical else None
                 if obj:
                     require(obj.name==text(p.get('name'),200) and obj.group_id==(group.pk if group else None), 'This customer request was accepted with different ledger details.')
-                else: obj=Party.objects.create(name=text(p.get('name'),200),kind=p['kind'],group=group)
+                else: obj=Party.objects.create(name=text(p.get('name'),200),kind=p['kind'],group=group,**metadata)
                 link_customer(obj,p,request.user)
-            else: obj = Party.objects.create(name=text(p.get('name'),200),kind=p['kind'],group=group)
+            else: obj = Party.objects.create(name=text(p.get('name'),200),kind=p['kind'],group=group,**metadata)
             return Response({'id':obj.pk,'source':obj.source})
         if kind == 'customer-link':
             from .customer_links import link_customer
@@ -95,11 +101,42 @@ class Masters(AccountingAPIView):
             require(p.get('kind') in {'asset','liability','equity','income','expense'}, 'Select an account type.')
             require(type(p.get('cash',False)) is bool and (not p.get('cash') or p['kind']=='asset'), 'Cash/bank accounts must be assets.')
             try:
-                obj = Account.objects.create(code=text(p.get('code'),30),name=text(p.get('name'),150),kind=p['kind'],cash=p.get('cash',False),group=master_group(p,p['kind']))
+                obj = Account.objects.create(code=text(p.get('code'),30),name=text(p.get('name'),150),kind=p['kind'],cash=p.get('cash',False),group=master_group(p,p['kind']),**metadata)
             except IntegrityError:
                 raise ValidationError('Account code already exists.')
             return Response({'id':obj.pk})
         access(request.user, admin=True)
+        if kind in {'group-update', 'group-delete'}:
+            from django.db.models.deletion import ProtectedError
+            require(type(p.get('group')) is int, 'Select a saved group.')
+            # Serialize hierarchy edits to prevent concurrent moves forming a cycle.
+            groups = {g.pk:g for g in AccountGroup.objects.select_for_update().order_by('pk')}
+            obj = groups.get(p['group'])
+            require(obj is not None, 'This group no longer exists. Reload the group list.')
+            require(p.get('expectedName') == obj.name and 'expectedParent' in p and p['expectedParent'] == obj.parent_id,
+                    'This group changed. Reload before saving or deleting.')
+            if kind == 'group-delete':
+                from .tally_ledgers import LEDGERS
+                require(obj.name not in {row[1] for row in LEDGERS} | {'Assets','Liabilities','Equity','Income','Expenses'}, 'Built-in groups cannot be deleted.')
+                try:
+                    with transaction.atomic(): obj.delete()
+                except ProtectedError:
+                    raise ValidationError('This group has ledgers or subgroups. Move them before deleting it.')
+                return Response({'detail':'Unused group deleted.'})
+            parent = master_group({'group':p.get('parent')}, obj.kind)
+            seen = {obj.pk}; current = parent
+            while current:
+                require(current.pk not in seen, 'A group cannot be placed under itself or one of its subgroups.')
+                seen.add(current.pk); current = groups.get(current.parent_id)
+            obj.name = text(p.get('name'),150)
+            obj.parent = parent
+            from .tally_ledgers import PNL_SECTIONS
+            obj.pnl_section = obj.pnl_section or PNL_SECTIONS.get(p['expectedName'], '')
+            try:
+                with transaction.atomic(): obj.save(update_fields=['name','parent','pnl_section'])
+            except IntegrityError:
+                raise ValidationError('A group with this name already exists.')
+            return Response({'id':obj.pk})
         if kind == 'pnl-classification':
             require(isinstance(p.get('account'),str), 'Select a saved ledger code.')
             obj=Account.objects.select_for_update().filter(pk=p.get('account'),kind__in=['income','expense']).first()
@@ -158,7 +195,9 @@ class Masters(AccountingAPIView):
             if kind == 'groups':
                 require(p.get('kind') in {'asset','liability','equity','income','expense'}, 'Select a group classification.')
                 parent = master_group({'group':p.get('parent')}, p['kind'])
-                obj = AccountGroup.objects.create(name=text(p.get('name'),150),kind=p['kind'],parent=parent)
+                alias = p.get('alias','')
+                require(isinstance(alias,str) and len(alias)<=150, 'Alias must be at most 150 characters.')
+                obj = AccountGroup.objects.create(name=text(p.get('name'),150),alias=alias.strip(),kind=p['kind'],parent=parent)
             elif kind == 'cost-categories':
                 obj = CostCategory.objects.create(name=text(p.get('name'),150))
             elif kind == 'currencies':

@@ -18,6 +18,13 @@ def section_for(account, sales_accounts=None):
     if code == '5100': return 'cost_of_sales'
     allowed = {'sales','other_income'} if account.kind == 'income' else {'cost_of_sales','direct_expense','indirect_expense'}
     if account.pnl_section in allowed: return account.pnl_section
+    from .tally_ledgers import PNL_SECTIONS
+    group = account.group; seen = set()
+    while group and group.pk not in seen:
+        seen.add(group.pk)
+        section = group.pnl_section or PNL_SECTIONS.get(group.name, '')
+        if section in allowed: return section
+        group = group.parent
     if code == '4200' and account.kind == 'income': return 'other_income'
     return 'unclassified_'+account.kind
 
