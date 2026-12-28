@@ -1,3 +1,4 @@
+import re
 from django.db.models import Q, Case, When, IntegerField
 from rest_framework import serializers, viewsets, permissions
 from rest_framework.decorators import action
@@ -10,6 +11,53 @@ from .spare_access import is_spare_admin
 
 COMMON_FIELDS = ['id','code','name','description','unit','is_active','supplier','department','storage_location','expense_classification','unit_cost','created_by','updated_by','created_at','updated_at','stock','last_purchase_date','creation_request_id','opening_stock']
 READ_ONLY = ['id','created_by','updated_by','created_at','updated_at','stock','last_purchase_date']
+
+
+def filter_columns(rows, search, fields):
+    for term in search.split():
+        match = Q()
+        for field in fields:
+            match |= Q(**{f'{field}__icontains': term})
+        rows = rows.filter(match)
+    return rows
+
+
+def search_movements(rows, search):
+    fields = ('transaction_reference', 'reference', 'date', 'item__code', 'item__name', 'movement_type',
+              'quantity', 'unit', 'department', 'recorded_by__pk', 'recorded_by__username',
+              'purpose', 'purchase_order_reference', 'invoice_reference', 'job_reference', 'remarks')
+    for term in search.split():
+        if term.lower() == 'opening':
+            rows = rows.filter(Q(is_opening=True) | Q(remarks__icontains=term) | Q(reference__icontains=term))
+        else:
+            rows = filter_columns(rows, term, fields)
+    return rows
+
+
+def matching_register_balances(rows, term):
+    numeric = re.fullmatch(r'[+-]?[0-9][0-9,]*(?:[.][0-9]+)?', term)
+    status = term.lower()
+    if not numeric and status not in {'unknown', 'low', 'below', 'minimum', 'stock'}:
+        return []
+    matches = []
+    for item in rows:
+        totals = balance(item)
+        stock = totals['current_stock']
+        if numeric:
+            values = list(totals.values())
+            if item.unit_cost is not None:
+                values.append(round(item.unit_cost, 2))
+                if stock is not None:
+                    values.append(round(item.unit_cost * stock, 2))
+            found = any(value is not None and term.replace(',', '') in format(value, 'f') for value in values)
+        elif status == 'unknown':
+            found = stock is None or item.unit_cost is None
+        else:
+            found = stock is not None and (stock <= item.minimum_stock if isinstance(item, Consumable) else stock < item.minimum_stock)
+        if found:
+            matches.append(item.pk)
+    return matches
+
 
 class ItemSerializer(serializers.ModelSerializer):
     creation_request_id = serializers.UUIDField(required=False)
@@ -124,7 +172,10 @@ class RegisterViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs=super().get_queryset().prefetch_related('movements')
         p=self.request.query_params
-        if p.get('search'):qs=qs.filter(Q(name__icontains=p['search'])|Q(code__icontains=p['search']))
+        search_fields = ('name', 'code', 'description', 'category', 'unit', 'supplier', 'department',
+                         'storage_location', 'expense_classification', 'unit_cost', 'minimum_stock')
+        if qs.model == Consumable:
+            search_fields += ('subcategory', 'machine', 'reorder_quantity')
         keys=('unit','is_active') if self.action in {'history','activity'} else ('unit','is_active','department')
         for key in keys:
             if p.get(key):
@@ -146,6 +197,17 @@ class RegisterViewSet(viewsets.ModelViewSet):
         if qs.model == SpareItem and p.get('available_only') == 'true':
             ids = [item.pk for item in qs if (current := balance(item)['current_stock']) is not None and current > 0]
             qs = qs.filter(pk__in=ids)
+        search = '' if self.action in {'history', 'activity', 'movements'} else p.get('search', '')
+        for term in search.split():
+            match = Q()
+            for field in search_fields:
+                match |= Q(**{f'{field}__icontains': term})
+            if term.lower() in ('active', 'inactive'):
+                match |= Q(is_active=term.lower() == 'active')
+            balance_matches = matching_register_balances(qs, term)
+            if balance_matches:
+                match |= Q(pk__in=balance_matches)
+            qs = qs.filter(match)
         ordering=p.get('ordering','name')
         if ordering in ['stock','-stock']:
             rows=[(item,balance(item)['current_stock']) for item in qs]
@@ -178,7 +240,8 @@ class RegisterViewSet(viewsets.ModelViewSet):
         serializer=self.movement_serializer()
         if request.method=='GET':
             self.require_history()
-            page=self.paginate_queryset(item.movements.select_related('item').all())
+            rows = search_movements(item.movements.select_related('item'), request.query_params.get('search', ''))
+            page=self.paginate_queryset(rows)
             return self.get_paginated_response(serializer(page,many=True).data)
         if not self.movement_permission('add'):raise PermissionDenied('Stock posting permission required.')
         row,created=post_movement(item.pk,request.data,request.user,self.queryset.model)
@@ -188,6 +251,7 @@ class RegisterViewSet(viewsets.ModelViewSet):
         self.require_history()
         rows=self.movement_model().objects.filter(item__in=self.get_queryset()).select_related('item')
         if request.query_params.get('department'):rows=rows.filter(department=request.query_params['department'])
+        rows = search_movements(rows, request.query_params.get('search', ''))
         page=self.paginate_queryset(rows)
         return self.get_paginated_response(self.movement_serializer()(page,many=True).data)
     @action(detail=False,methods=['get'])
@@ -198,6 +262,9 @@ class RegisterViewSet(viewsets.ModelViewSet):
         keys=[f'catalogue-{module}-{i.pk}' for i in self.get_queryset()]
         rows=EntryRevision.objects.filter(entry_id__in=keys).select_related('actor').order_by('-recorded_at','-id')
         if request.query_params.get('department'):rows=rows.filter(content__department=request.query_params['department'])
+        rows = filter_columns(rows, request.query_params.get('search', ''), (
+            'id', 'entry__key', 'content', 'actor__username', 'actor__first_name', 'actor__last_name', 'recorded_at',
+        ))
         page=self.paginate_queryset(rows)
         return self.get_paginated_response([{'id':r.pk,'version':r.version,'actor':r.actor.get_full_name() or r.actor.username,'actor_id':r.actor_id,'at':r.recorded_at.isoformat(),'content':r.content} for r in page])
     @action(detail=False,methods=['get'])

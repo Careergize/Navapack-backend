@@ -37,6 +37,9 @@ class RecyclingPurchaseTests(APITestCase):
         self.assertEqual(data['entries'][0]['supplier'], 'Jingo')
         history = self.client.get('/api/erp/management/activity/', {'key': 'recycling-purchases'}).data
         self.assertEqual(history['results'][0]['actorId'], str(self.operator.pk))
+        matches = self.client.get('/api/erp/management/activity/', {'search': 'Jingo recycling-purchases'}).data
+        self.assertEqual([row['id'] for row in matches['results']], [history['results'][0]['id']])
+        self.assertEqual(self.client.get('/api/erp/management/activity/', {'search': 'missing supplier'}).data['results'], [])
         self.assertEqual(self.save([self.row], version=1).status_code, 403)
 
     def test_month_boundaries_units_currencies_and_per_entry_rounding(self):

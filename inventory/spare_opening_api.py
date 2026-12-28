@@ -95,8 +95,15 @@ class SpareOpeningViewMixin:
         if status:
             if status not in {'PENDING','APPROVED','REJECTED'}:raise serializers.ValidationError({'status':'Use PENDING, APPROVED or REJECTED.'})
             rows=rows.filter(status=status)
-        search=self.request.query_params.get('search')
-        if search:rows=rows.filter(Q(item__code__icontains=search)|Q(item__name__icontains=search))
+        fields = ('id', 'item__code', 'item__name', 'quantity', 'unit', 'date', 'remarks', 'status',
+                  'requested_at', 'requested_by__username', 'requested_by__first_name', 'requested_by__last_name',
+                  'decision__outcome', 'decision__decided_at', 'decision__remarks', 'decision__reviewer__pk',
+                  'decision__movement__transaction_reference')
+        for term in self.request.query_params.get('search', '').split():
+            match = Q()
+            for field in fields:
+                match |= Q(**{f'{field}__icontains': term})
+            rows = rows.filter(match)
         return rows
 
     @action(detail=False,methods=['get'],url_path='opening-requests')

@@ -391,6 +391,13 @@ class ManagementActivity(APIView):
             query = query.filter(id__lt=before)
         if request.query_params.get('key'):
             query = query.filter(entry_id=request.query_params['key'])
+        from django.db.models import Q
+        for term in request.query_params.get('search', '').split():
+            query = query.filter(
+                Q(actor__username__icontains=term) | Q(actor__first_name__icontains=term)
+                | Q(actor__last_name__icontains=term) | Q(recorded_at__icontains=term)
+                | Q(entry__key__icontains=term) | Q(version__icontains=term) | Q(content__icontains=term)
+            )
         rows = list(query[:51])
         return Response({'results': [{'id': row.pk, 'actor': row.actor.get_full_name() or row.actor.username,
             'actorId': str(row.actor_id), 'at': row.recorded_at.isoformat(), 'key': row.entry_id,
