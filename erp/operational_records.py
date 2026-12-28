@@ -295,8 +295,13 @@ def validate_ledger(content, previous, user):
         require(quantity(allocation['dispatched']) == dispatched and dispatched <= amount, 'Allocation totals must reconcile to confirmed dispatches.')
         committed = sum((quantity(a['dispatched'] if a.get('released') else a['quantity']) for a in allocations.values() if a['orderId'] == allocation['orderId'] and a['itemId'] == line['id']), Decimal(0))
         require(committed <= quantity(line['quantity']), 'Allocations exceed the order quantity.')
+    product_ids = {str(m['productId']) for m in movements.values()} | {str(a['productId']) for a in allocations.values()}
+    validate_stock_balances(movements, allocations, products, product_ids)
+
+
+def validate_stock_balances(movements, allocations, products, product_ids):
     combined = list(movements.values()) + external_movements()
-    for product_id in {str(m['productId']) for m in movements.values()} | {str(a['productId']) for a in allocations.values()}:
+    for product_id in product_ids:
         product = products.get(product_id); require(product is not None, 'Unknown finished product.')
         selected = [m for m in combined if str(m['productId']) == product_id]
         if product.opening_stock is None:
