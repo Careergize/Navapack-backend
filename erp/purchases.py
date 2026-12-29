@@ -9,6 +9,7 @@ from rest_framework.exceptions import APIException
 from .models import FinishedStockItem, PurchaseOrder, PurchaseOrderLine
 from .views import DraftRecordViewSet
 from .finished_stock import item_label
+from inventory.models import RawMaterial
 
 
 class NewStockSerializer(serializers.Serializer):
@@ -24,19 +25,22 @@ class PurchaseLineSerializer(serializers.ModelSerializer):
     stock_label = serializers.SerializerMethodField()
     quantity_received = serializers.SerializerMethodField()
     quantity_remaining = serializers.SerializerMethodField()
-    stock_mode = serializers.ChoiceField(choices=['existing', 'manual'])
+    stock_mode = serializers.ChoiceField(choices=['existing', 'manual', 'raw'])
+    raw_material = serializers.PrimaryKeyRelatedField(queryset=RawMaterial.objects.all(), required=False, allow_null=True, default=None)
     stock_item = serializers.PrimaryKeyRelatedField(queryset=FinishedStockItem.objects.all(), required=False, allow_null=True, default=None)
     new_item = NewStockSerializer(source='stock_details', required=False, write_only=True)
 
     class Meta:
         model = PurchaseOrderLine
-        fields = ('id', 'description', 'unit', 'quantity', 'unit_price', 'stock_mode', 'stock_item', 'new_item', 'stock_posted', 'quantity_received', 'quantity_remaining', 'stock_label')
+        fields = ('id', 'description', 'unit', 'quantity', 'unit_price', 'stock_mode', 'stock_item', 'raw_material', 'new_item', 'stock_posted', 'quantity_received', 'quantity_remaining', 'stock_label')
         read_only_fields = ('id', 'stock_posted')
 
     def get_quantity_received(self, line):
         return str(line.quantity if line.stock_posted else sum((row.quantity_received for row in line.goods_received_lines.all()), Decimal(0)))
 
     def get_stock_label(self, line):
+        if line.raw_material_id:
+            return str(line.raw_material)
         return item_label(line.stock_item)
 
     def get_quantity_remaining(self, line):
@@ -44,6 +48,14 @@ class PurchaseLineSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         item = attrs.get('stock_item')
+        raw = attrs.get('raw_material')
+        if attrs['stock_mode'] == 'raw':
+            if not raw or item or 'stock_details' in attrs or attrs['unit'] != raw.unit:
+                raise serializers.ValidationError('Choose an exact raw material and use its stock unit.')
+            attrs.update(description=raw.name, stock_details={})
+            return attrs
+        if raw:
+            raise serializers.ValidationError('Raw material must use the raw stock mode.')
         if attrs['stock_mode'] == 'existing':
             if item is None:
                 raise serializers.ValidationError({'stock_item': 'Choose a finished-goods stock item.'})
@@ -67,13 +79,15 @@ class PurchaseSerializer(serializers.ModelSerializer):
     request_id = serializers.UUIDField()
     lines = PurchaseLineSerializer(many=True, allow_empty=False, max_length=100)
     total = serializers.SerializerMethodField()
+    total_ugx = serializers.SerializerMethodField()
+    exchange_rate_to_ugx = serializers.DecimalField(max_digits=24, decimal_places=10, min_value=Decimal('0.0000000001'), required=False, allow_null=True)
 
     class Meta:
         model = PurchaseOrder
         fields = ('id', 'number', 'request_id', 'supplier_name', 'supplier_reference',
                   'supplier_contact', 'supplier_address', 'order_date', 'delivery_date',
                   'delivery_address', 'currency', 'payment_terms', 'notes', 'status',
-                  'lines', 'total', 'created_by', 'created_at', 'updated_at', 'receipt_method', 'can_receive')
+                  'lines', 'total', 'total_ugx', 'exchange_rate_to_ugx', 'created_by', 'created_at', 'updated_at', 'receipt_method', 'can_receive')
         read_only_fields = ('number', 'status', 'created_by', 'created_at', 'updated_at')
 
     def validate_currency(self, value):
@@ -83,11 +97,15 @@ class PurchaseSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        if attrs['currency'] == 'UGX':
+            attrs['exchange_rate_to_ugx'] = Decimal(1)
         if attrs.get('delivery_date') and attrs['delivery_date'] < attrs['order_date']:
             raise serializers.ValidationError({'delivery_date': 'Must be on or after order date.'})
         if attrs['receipt_method'] == 'immediate' and attrs['order_date'] > timezone.localdate():
             raise serializers.ValidationError({'order_date': 'Purchase date cannot be in the future because saving adds stock immediately.'})
         for line in attrs['lines']:
+            if line.get('raw_material') and attrs['receipt_method'] != 'grn':
+                raise serializers.ValidationError({'receipt_method': 'Receive raw materials through a GRN.'})
             item = line.get('stock_item')
             if attrs['receipt_method'] == 'immediate' and item and attrs['order_date'] < item.opening_date:
                 raise serializers.ValidationError({'order_date': 'Purchase date precedes the selected stock item opening date.'})
@@ -98,8 +116,17 @@ class PurchaseSerializer(serializers.ModelSerializer):
             context.prec = 50
             return str(sum((line.quantity * line.unit_price for line in order.lines.all()), Decimal('0')).quantize(Decimal('0.01')))
 
+    def get_total_ugx(self, order):
+        rate = order.exchange_rate_to_ugx if order.currency != 'UGX' else Decimal(1)
+        if rate is None:
+            return None
+        with localcontext() as context:
+            context.prec = 64
+            total = sum((line.quantity * line.unit_price for line in order.lines.all()), Decimal(0))
+            return str((total * rate).quantize(Decimal('0.01')))
+
     def get_can_receive(self, order):
-        return any(line.stock_item_id and not line.stock_posted and Decimal(PurchaseLineSerializer().get_quantity_remaining(line)) > 0 for line in order.lines.all())
+        return any((line.stock_item_id or line.raw_material_id) and not line.stock_posted and Decimal(PurchaseLineSerializer().get_quantity_remaining(line)) > 0 for line in order.lines.all())
 
     @transaction.atomic
     def create(self, validated_data):
@@ -107,7 +134,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
         order, created = PurchaseOrder.objects.get_or_create(
             request_id=validated_data['request_id'], defaults=validated_data)
         if not created:
-            existing = [{**{k: getattr(line, k) for k in ('description', 'unit', 'quantity', 'unit_price', 'stock_mode', 'stock_details')},
+            existing = [{**{k: getattr(line, k) for k in ('description', 'unit', 'quantity', 'unit_price', 'stock_mode', 'stock_details', 'raw_material')},
                          'stock_item': line.stock_item if line.stock_mode == 'existing' else None}
                         for line in order.lines.select_related('stock_item')]
             if any(getattr(order, k) != v for k, v in validated_data.items()) or existing != lines:
@@ -145,7 +172,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
 
 
 class PurchaseOrderViewSet(DraftRecordViewSet):
-    queryset = PurchaseOrder.objects.select_related('created_by').prefetch_related('lines__goods_received_lines', 'lines__stock_item').all()
+    queryset = PurchaseOrder.objects.select_related('created_by').prefetch_related('lines__goods_received_lines', 'lines__stock_item', 'lines__raw_material').all()
     serializer_class = PurchaseSerializer
 
     def perform_create(self, serializer):

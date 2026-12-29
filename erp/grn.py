@@ -2,11 +2,12 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, PermissionDenied
 from .models import GoodsReceivedNote, GoodsReceivedLine, PurchaseOrder, PurchaseOrderLine
 from .views import DraftRecordViewSet
 from .finished_stock import item_label
 from quotations.from_order import COMPANY
+from inventory.models import RawMaterial, RawMovement
 
 
 class GRNLineSerializer(serializers.ModelSerializer):
@@ -26,6 +27,8 @@ class GRNLineSerializer(serializers.ModelSerializer):
         return str(line.quantity_received - line.damaged_quantity)
 
     def get_stock_label(self, line):
+        if line.purchase_line.raw_material_id:
+            return str(line.purchase_line.raw_material)
         return item_label(line.purchase_line.stock_item)
 
     def validate(self, attrs):
@@ -102,6 +105,10 @@ class GRNSerializer(serializers.ModelSerializer):
         if 'reference_date' in print_fields and print_fields['reference_date'] is not None:
             print_fields['reference_date'] = print_fields['reference_date'].isoformat()
         actor = validated_data['received_by']
+        raw_ids = {row['purchase_line'].raw_material_id for row in lines if row['purchase_line'].raw_material_id}
+        if raw_ids and not actor.has_perm('inventory.add_rawmovement'):
+            raise PermissionDenied('Raw Material Stock IN permission is required to receive these PO lines.')
+        raw_materials = {material.pk: material for material in RawMaterial.objects.select_for_update().filter(pk__in=raw_ids).order_by('pk')}
         print_snapshot = {
             'company': {key: COMPANY[key] for key in ('legalName', 'address', 'tin', 'email', 'telephone')},
             'supplier_address': order.supplier_address, 'supplier_contact': order.supplier_contact,
@@ -125,20 +132,26 @@ class GRNSerializer(serializers.ModelSerializer):
                 raise error
             return note
         for row in lines:
-            line = PurchaseOrderLine.objects.select_for_update().select_related('stock_item').get(pk=row['purchase_line'].pk)
+            line = PurchaseOrderLine.objects.select_for_update().get(pk=row['purchase_line'].pk)
             if line.order_id != order.pk:
                 raise serializers.ValidationError({'lines': 'Every item must belong to the selected PO.'})
             if line.stock_posted:
                 raise serializers.ValidationError({'lines': 'This PO item was already added to Stock by the purchase. A GRN cannot add it again.'})
-            if not line.stock_item_id:
-                raise serializers.ValidationError({'lines': 'This earlier PO item has no finished-stock link. Use a PO with linked stock items.'})
-            if note.receipt_date < line.stock_item.opening_date:
+            stock = raw_materials[line.raw_material_id] if line.raw_material_id else line.stock_item
+            if not stock:
+                raise serializers.ValidationError({'lines': 'Use a PO with linked stock items.'})
+            if note.receipt_date < stock.opening_date:
                 raise serializers.ValidationError({'receipt_date': 'Receipt precedes the stock item opening date.'})
             previous = sum((entry.quantity_received for entry in line.goods_received_lines.all()), Decimal(0))
             remaining = line.quantity - previous
             if row['quantity_received'] + row['missing_quantity'] > remaining:
                 raise serializers.ValidationError({'lines': f'{line.description}: received plus missing quantity exceeds the outstanding {remaining} {line.unit}. Reload the PO.'})
-            GoodsReceivedLine.objects.create(note=note, previously_received=previous, **row)
+            receipt = GoodsReceivedLine.objects.create(note=note, previously_received=previous, **row)
+            accepted = receipt.quantity_received - receipt.damaged_quantity
+            if line.raw_material_id and accepted > 0:
+                RawMovement.objects.create(id=f'grn:{receipt.pk}', material=stock, date=note.receipt_date,
+                                           movement_type='IN', quantity=accepted, reference=note.number,
+                                           remarks=receipt.remarks, created_by=actor)
         order_lines = list(order.lines.prefetch_related('goods_received_lines'))
         received = [line.quantity if line.stock_posted else sum((entry.quantity_received for entry in line.goods_received_lines.all()), Decimal(0)) for line in order_lines]
         order.status = 'received' if all(quantity >= line.quantity for line, quantity in zip(order_lines, received)) else 'partially_received' if any(received) else 'awaiting_receipt'
@@ -149,7 +162,7 @@ class GRNSerializer(serializers.ModelSerializer):
 
 
 class GoodsReceivedNoteViewSet(DraftRecordViewSet):
-    queryset = GoodsReceivedNote.objects.select_related('purchase_order', 'received_by').prefetch_related('lines__purchase_line__stock_item').all()
+    queryset = GoodsReceivedNote.objects.select_related('purchase_order', 'received_by').prefetch_related('lines__purchase_line__stock_item', 'lines__purchase_line__raw_material').all()
     serializer_class = GRNSerializer
 
     def perform_create(self, serializer):

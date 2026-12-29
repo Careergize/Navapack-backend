@@ -28,6 +28,33 @@ class GRNTests(TestCase):
     def receipts(self):
         return [row for row in self.client.get('/api/erp/finished-stock/').data['receipts'] if row.get('purchaseOrderId') == str(self.po['id'])]
 
+    def test_raw_material_grn_posts_accepted_stock_once_and_keeps_order_fx(self):
+        from inventory.models import RawMaterial, RawMovement
+
+        material = RawMaterial.objects.create(id='grn-test-raw', name='Resin', category='virgin', unit='kg',
+                                              opening_date=timezone.localdate())
+        body = {**self.po_body, 'request_id': str(uuid4()), 'currency': 'CHF', 'exchange_rate_to_ugx': '4500',
+                'lines': [{'description': 'Resin', 'unit': 'kg', 'quantity': '10', 'unit_price': '2.25',
+                           'stock_mode': 'raw', 'raw_material': material.pk}]}
+        blocked = self.client.post('/api/erp/purchase-orders/', {**body, 'receipt_method': 'immediate'}, format='json')
+        self.assertEqual(blocked.status_code, 400, blocked.data)
+        order = self.client.post('/api/erp/purchase-orders/', body, format='json')
+        self.assertEqual(order.status_code, 201, order.data)
+        self.assertTrue(order.data['can_receive'])
+        self.assertEqual(Decimal(order.data['total_ugx']), Decimal('101250'))
+        self.assertFalse(RawMovement.objects.filter(material=material).exists())
+        receipt = {**self.body, 'purchase_order': order.data['id'],
+                   'lines': [{**self.body['lines'][0], 'purchase_line': order.data['lines'][0]['id']}]}
+        first = self.client.post('/api/erp/goods-received-notes/', receipt, format='json')
+        self.assertEqual(first.status_code, 201, first.data)
+        replay = self.client.post('/api/erp/goods-received-notes/', receipt, format='json')
+        self.assertEqual(replay.status_code, 201, replay.data)
+        self.assertEqual(first.data['id'], replay.data['id'])
+        movement = RawMovement.objects.get(material=material)
+        self.assertEqual(movement.quantity, Decimal(7))
+        self.assertEqual(movement.reference, first.data['number'])
+        self.assertFalse(self.receipts())
+
     def test_default_po_waits_for_grn_and_partial_receipts_post_only_accepted_stock(self):
         self.assertEqual(self.po['receipt_method'], 'grn')
         self.assertEqual(self.po['status'], 'awaiting_receipt')
