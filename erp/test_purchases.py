@@ -20,6 +20,20 @@ class PurchaseTests(TestCase):
                         'lines': [{'description': 'Purchased finished item', 'quantity': '12.500', 'unit': 'kg', 'unit_price': '4.20',
                                    'stock_mode': 'manual', 'new_item': {'category': 'packing'}}]}
 
+    def test_finished_item_creation_requires_permission_and_creates_no_stock_receipt(self):
+        url = '/api/erp/finished-stock/'
+        payload = {'requestId': str(uuid.uuid4()), 'name': 'New variant', 'category': 'packing', 'unit': 'kg',
+                   'opening_date': timezone.localdate().isoformat()}
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 403)
+        self.user.user_permissions.add(Permission.objects.get(content_type__app_label='erp', codename='add_finishedstockitem'))
+        self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
+        saved = self.client.post(url, payload, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertEqual(saved.data['openingStock'], 0)
+        self.assertEqual(self.client.post(url, payload, format='json').data['id'], saved.data['id'])
+        self.assertEqual(self.client.get(url).data['receipts'], [])
+        self.assertEqual(self.client.post(url, {**payload, 'requestId': str(uuid.uuid4())}, format='json').status_code, 400)
+
     def test_save_reload_total_and_safe_retry(self):
         response = self.client.post('/api/erp/purchase-orders/', self.payload, format='json')
         self.assertEqual(response.status_code, 201, response.data)

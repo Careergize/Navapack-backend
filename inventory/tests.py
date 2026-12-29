@@ -19,6 +19,21 @@ class InventoryTests(APITestCase):
         self.plan = {'expected_version': 0, 'monthly': 78, 'days': 26, 'lead': 75, 'comment': 'Saved plan',
                      'deliveries': [{'id': str(uuid4()), 'supplier': 'Supplier', 'date': timezone.localdate().isoformat(), 'quantity': 25}]}
 
+    def test_create_raw_material_returns_saved_item_without_a_receipt(self):
+        payload = {'requestId': str(uuid4()), 'name': 'New Grade', 'family': 'HDPE', 'category': 'virgin',
+                   'unit': 'kg', 'opening_date': timezone.localdate().isoformat()}
+        url = '/api/erp/raw-inventory/'
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        item_id = response.data['id']
+        self.assertEqual(response.data['openingStock'], 0)
+        self.assertEqual(self.client.post(url, payload, format='json').data['id'], item_id)
+        self.assertEqual(self.client.post(url, {**payload, 'unit': 'litre'}, format='json').status_code, 400)
+        self.assertFalse(RawMovement.objects.filter(material_id=item_id).exists())
+        receipt = {**self.entry, 'materialId': item_id, 'movementType': 'IN'}
+        self.assertEqual(self.client.post(url + 'movements/', receipt, format='json').status_code, 201)
+        self.assertEqual(RawMovement.objects.get(material_id=item_id).quantity, 3)
+
     def test_receipt_source_category_persists_and_retries_are_checked(self):
         for source in ['LOCAL', 'IMPORTED']:
             entry = {**self.entry, 'id': str(uuid4()), 'movementType': 'IN', 'sourceCategory': source}

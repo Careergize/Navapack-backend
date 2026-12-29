@@ -54,6 +54,8 @@ class GRNTests(TestCase):
         self.assertEqual(movement.quantity, Decimal(7))
         self.assertEqual(movement.reference, first.data['number'])
         self.assertFalse(self.receipts())
+        finished_receipts = self.client.get('/api/erp/finished-stock/').data['receipts']
+        self.assertFalse(any(row.get('goodsReceivedNoteId') == str(first.data['id']) for row in finished_receipts))
 
     def test_default_po_waits_for_grn_and_partial_receipts_post_only_accepted_stock(self):
         self.assertEqual(self.po['receipt_method'], 'grn')

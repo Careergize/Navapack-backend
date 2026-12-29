@@ -1,8 +1,30 @@
-from rest_framework import permissions
+import hashlib
+import json
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import permissions, serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from .models import FinishedStockItem, PurchaseOrderLine, GoodsReceivedLine
+
+
+class FinishedStockInput(serializers.Serializer):
+    requestId = serializers.UUIDField()
+    name = serializers.CharField(max_length=250)
+    category = serializers.ChoiceField(choices=FinishedStockItem._meta.get_field('category').choices)
+    unit = serializers.CharField(max_length=30)
+    opening_date = serializers.DateField()
+    subgroup = serializers.CharField(max_length=200, allow_blank=True, default='')
+    customer = serializers.CharField(max_length=200, allow_blank=True, default='')
+    size = serializers.CharField(max_length=100, allow_blank=True, default='')
+    brand = serializers.CharField(max_length=100, allow_blank=True, default='')
+    packing_size = serializers.CharField(max_length=100, allow_blank=True, default='')
+
+    def validate_opening_date(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError('Opening date cannot be in the future.')
+        return value
 
 
 def item_data(item):
@@ -24,11 +46,38 @@ def item_label(item):
 class FinishedStockSnapshot(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @transaction.atomic
+    def post(self, request):
+        if not request.user.has_perm('erp.add_finishedstockitem'):
+            raise PermissionDenied('Finished goods item creation permission is required.')
+        serializer = FinishedStockInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = dict(serializer.validated_data)
+        item_id = f"finished-{values.pop('requestId')}"
+        item = FinishedStockItem.objects.filter(pk=item_id).first()
+        if item:
+            if any(getattr(item, field) != value for field, value in values.items()):
+                raise serializers.ValidationError('This creation request was already saved with different details.')
+            return Response(item_data(item))
+        fields = ('name', 'unit', 'category', 'subgroup', 'customer', 'size', 'brand', 'packing_size')
+        def identity(row):
+            return [' '.join(row[field].split()).casefold() for field in fields]
+        variant = identity(values)
+        if any(identity(row) == variant for row in FinishedStockItem.objects.values(*fields).iterator()):
+            raise serializers.ValidationError('This finished-goods variant already exists. Select the existing item.')
+        key = hashlib.sha256(json.dumps(variant).encode()).hexdigest()
+        item, created = FinishedStockItem.objects.get_or_create(identity_key=key, defaults={
+            **values, 'id': item_id, 'opening_stock': 0,
+        })
+        if not created and (item.pk != item_id or any(getattr(item, field) != value for field, value in values.items())):
+            raise serializers.ValidationError('This variant already exists. Select the saved item.')
+        return Response(item_data(item), status=201 if created else 200)
+
     def get(self, request):
         if not (request.user.has_perm('erp.view_finishedstockitem') or request.user.has_perm('erp.view_purchaseorder') or request.user.has_perm('erp.view_goodsreceivednote')):
             raise PermissionDenied('Your account does not have permission to view finished-goods stock.')
         lines = PurchaseOrderLine.objects.filter(stock_posted=True).select_related('order', 'stock_item')
-        grn_lines = GoodsReceivedLine.objects.filter(quantity_received__gt=0).select_related('note', 'purchase_line__stock_item')
+        grn_lines = GoodsReceivedLine.objects.filter(quantity_received__gt=0, purchase_line__stock_item__isnull=False).select_related('note', 'purchase_line__stock_item')
         grn_receipts = [{'id': f'grn-line-{line.pk}', 'productId': line.purchase_line.stock_item_id,
                          'date': line.note.receipt_date.isoformat(), 'type': 'IN',
                          'quantity': float(line.quantity_received - line.damaged_quantity), 'unit': line.purchase_line.unit,
@@ -37,6 +86,7 @@ class FinishedStockSnapshot(APIView):
                          'purchaseOrderId': str(line.note.purchase_order_id), 'goodsReceivedNoteId': str(line.note_id)}
                         for line in grn_lines if line.quantity_received > line.damaged_quantity]
         return Response({'products': [item_data(item) for item in FinishedStockItem.objects.all()],
+                         'canCreateItem': request.user.has_perm('erp.add_finishedstockitem'),
                          'receipts': [{'id': f'purchase-line-{line.pk}', 'productId': line.stock_item_id,
                                        'date': line.order.order_date.isoformat(), 'type': 'IN',
                                        'quantity': float(line.quantity), 'unit': line.unit,

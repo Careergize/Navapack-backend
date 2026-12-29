@@ -48,7 +48,42 @@ class InventorySnapshot(APIView):
                          'movements': [movement_data(m) for m in RawMovement.objects.select_related('material')],
                          'plans': [plan_data(p) for p in ProcurementPlan.objects.select_related('material').prefetch_related('expected_deliveries')] if request.user.has_perm('inventory.view_procurementplan') else [],
                          'canPost': request.user.has_perm('inventory.add_rawmovement'),
+                         'canCreateMaterial': request.user.has_perm('inventory.add_rawmaterial'),
                          'canPlan': request.user.has_perm('inventory.change_procurementplan')})
+
+    def post(self, request):
+        require(request.user, 'add_rawmaterial')
+        serializer = RawMaterialInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = dict(serializer.validated_data)
+        key = f"raw-{values.pop('requestId')}"
+        with transaction.atomic():
+            previous = RawMaterial.objects.filter(pk=key).first()
+            if previous:
+                if any(getattr(previous, field) != value for field, value in values.items()):
+                    raise serializers.ValidationError('This creation request was already saved with different details.')
+                return Response(material_data(previous))
+            if RawMaterial.objects.filter(name__iexact=values['name'], family__iexact=values['family'],
+                                          category=values['category'], unit__iexact=values['unit']).exists():
+                raise serializers.ValidationError('This raw material already exists. Select it by name and family.')
+            material, created = RawMaterial.objects.get_or_create(pk=key, defaults={**values, 'opening_stock': Decimal(0)})
+            if not created and any(getattr(material, field) != value for field, value in values.items()):
+                raise serializers.ValidationError('This creation request was already saved with different details.')
+            return Response(material_data(material), status=201 if created else 200)
+
+
+class RawMaterialInput(serializers.Serializer):
+    requestId = serializers.UUIDField()
+    name = serializers.CharField(max_length=250)
+    family = serializers.CharField(max_length=200)
+    category = serializers.ChoiceField(choices=RawMaterial._meta.get_field('category').choices)
+    unit = serializers.CharField(max_length=30)
+    opening_date = serializers.DateField()
+
+    def validate_opening_date(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError('Opening date cannot be in the future.')
+        return value
 
 
 class ProcurementSnapshot(APIView):
