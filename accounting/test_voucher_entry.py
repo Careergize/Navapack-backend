@@ -19,8 +19,32 @@ class VoucherEntryTests(APITestCase):
         payload={'kind':kind,'commandId':str(uuid4()),'date':'2026-02-01','autoNumber':True,'mode':'accounting','currency':'UGX','fx':'1','narration':'Verified voucher entry',**values}
         return self.client.post('/api/erp/accounting/voucher-entry/',payload,format='json')
 
+    def test_cash_sale_retains_dispatch_and_party_details(self):
+        details={'dispatch':{'deliveryNote':'DN-1','dispatchDocument':'D-1','date':'2026-02-01','vehicle':'TEST'},
+                 'party':{'billingName':'Cash','mailingName':'Cash','address':'','state':'','country':'UG'}}
+        result=self.voucher('invoice',salePayment='cash',cashAccount='1100',taxMode='none',
+                            items=[{'description':'Service','quantity':'1','rate':'100'}],voucherDetails=details)
+        self.assertEqual(result.status_code,201,result.data)
+        doc=Document.objects.get(pk=result.data['document'])
+        self.assertIsNone(doc.party_id)
+        self.assertEqual(doc.voucher_details['dispatch'],details['dispatch'])
+        self.assertEqual(doc.voucher_details['party']['billingName'],'Cash')
+        self.assertEqual(doc.journal.get(account_id='1100').debit,Decimal('100'))
+
     def item(self,product,godown,quantity='1',rate='100',**values):
         return {'product':product,'godown':godown,'quantity':quantity,'rate':rate,'discount':'0','taxRate':'18',**values}
+
+    def test_purchase_receipt_and_billwise_details(self):
+        details={'dispatch':{'receiptNote':'SAMPLE-RN-01','receiptDate':'2026-02-01'},
+                 'party':{'billingName':'Sample Supplier'},
+                 'billwise':{'mode':'new-ref','name':'SAMPLE-REF','dueDate':'2026-02-15'}}
+        result=self.voucher('bill',party=self.supplier,taxMode='none',voucherDetails=details,
+                            items=[{'description':'Materials','ledger':'6100','quantity':'1','rate':'1200'}])
+        self.assertEqual(result.status_code,201,result.data)
+        doc=Document.objects.get(pk=result.data['document'])
+        self.assertEqual(doc.voucher_details,details)
+        self.assertEqual(doc.receipt_mode,'new-ref')
+        self.assertEqual(str(doc.due_date),'2026-02-15')
 
     def purchase(self,product,godown):
         response=self.voucher('bill',mode='item',party=self.supplier,ledger='2300',items=[self.item(product,godown,'10','100')])

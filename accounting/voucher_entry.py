@@ -73,7 +73,7 @@ class VoucherEntry(AccountingAPIView):
         return Response({'company':book.company,'currency':book.currency,'startDate':str(book.start_date),'kinds':KINDS,
             'accounts':[{'code':a.pk,'name':a.name,'kind':a.kind,'cash':a.cash,'control':a.control,'balance':str(balances.get(a.pk,ZERO))} for a in Account.objects.order_by('name')],
             'parties':[{'id':p.pk,'name':p.name,'kind':p.kind,'balance':str(parties.get(p.pk,ZERO)),
-                        'address':p.mailing_address,'country':p.country,'taxRegistration':p.tax_registration} for p in Party.objects.order_by('name')],
+                        'address':p.mailing_address,'country':p.country,'state':p.state,'mailingName':p.mailing_name,'taxRegistration':p.tax_registration,'billWise':p.maintain_bill_by_bill} for p in Party.objects.order_by('name')],
             'types':list(VoucherType.objects.values('id','name','base_kind','numbering','prefix','next_number','padding')),
             'products':[{'id':p.pk,'name':p.name,'unit':p.unit.name,'quantity':str(stock_balance(p)[0]),'serialised':p.serialised,'batchRequired':p.batch_required} for p in StockProduct.objects.select_related('unit').order_by('name')],
             'godowns':list(StockMaster.objects.filter(kind='godown').values('id','name')),

@@ -177,12 +177,13 @@ def post(payload, user, source=None):
         require(customer is not None, 'Select the customer receiving this cost.')
         party = customer
     details=payload.get('voucherDetails') or {}
-    detail_fields={'dispatch':{'deliveryNote','dispatchedThrough','carrier','destination','trackingNumber','terms'},
+    detail_fields={'dispatch':{'deliveryNote','dispatchedThrough','carrier','destination','trackingNumber','terms','dispatchDocument','date','vehicle','receiptNote','receiptDate','receiptDocument'},
                    'export':{'port','country','shippingReference','placeOfReceipt','vessel','portOfDischarge','billOfEntry','date','portCode'},
                    'order':{'number','date','terms'},
-                   'party':{'name','address','country','taxRegistration'},
+                   'party':{'name','address','country','taxRegistration','billingName','mailingName','state'},
                    'consignee':{'name','address','country','taxRegistration'},
                    'reference':{'number','date'},
+                   'billwise':{'name','dueDate','mode'},
                    'bank':{'bankName','instrumentNumber','date','transactionType'},
                    'effective':{'date','voucherDate'}}
     require(isinstance(details,dict) and set(details)<=set(detail_fields),'Invalid voucher details.')
@@ -192,7 +193,7 @@ def post(payload, user, source=None):
         clean_details[section]={}
         for key,value in values.items():
             require(isinstance(value,str) and len(value)<=1000,'Voucher detail values must be text up to 1,000 characters.')
-            if key in {'date','voucherDate'} and value: day(value)
+            if key in {'date','voucherDate','receiptDate','dueDate'} and value: day(value)
             if value: clean_details[section][key]=value
     doc = Document.objects.create(command=command, digest=digest, source=source, kind=kind,
         number=text(payload.get('number'), 80), date=when, currency=currency, fx=fx, party=party,
@@ -229,12 +230,17 @@ def post(payload, user, source=None):
         payment_mode=payload.get('salePayment' if kind=='invoice' else 'purchasePayment')
         require(payment_mode in (None,'cash','credit'),'Choose cash or credit.')
         doc.trade_payment=payment_mode or ''
+        billwise=clean_details.get('billwise',{})
+        if billwise:
+            require(billwise.get('mode','new-ref') in {'new-ref','on-account'},'Choose New Ref or On Account.')
+            doc.receipt_mode=billwise.get('mode','new-ref')
         if kind=='bill' and payment_mode=='cash':
             require(payload.get('purchaseMethod') in {'cash','bank-transfer','cheque','mobile-money','other'},'Choose a purchase payment method.')
             doc.purchase_method=payload['purchaseMethod']
     if kind=='invoice':doc.salesperson=str(payload.get('salesperson','')).strip()[:200]
     if kind in {'invoice','bill'}:
-        doc.due_date=day(payload['dueDate']) if payload.get('dueDate') else when
+        due=clean_details.get('billwise',{}).get('dueDate') or payload.get('dueDate')
+        doc.due_date=day(due) if due else when
         require(doc.due_date>=when,'Due date cannot precede the voucher date.')
         doc.annual_interest_rate=dec(payload.get('annualInterestRate','0'),4)
         require(doc.annual_interest_rate<=10000,'Annual interest rate cannot exceed 10000%.')
