@@ -227,8 +227,15 @@ def validate_content(key, content, previous, user):
         from .models import FinishedStockItem
         from .operational_records import dated, quantity, require, rows
         entries = rows(content)
-        require(set(rows(previous or [])) <= set(entries), 'Retain existing work in progress records.')
+        old_entries = rows(previous or [])
+        require(set(old_entries) <= set(entries), 'Retain existing work in progress records.')
         for entry in entries.values():
+            old = old_entries.get(entry['id'], {})
+            transfers = old.get('transfers', [])
+            require(entry.get('transfers', []) == transfers, 'Use the WIP transfer action to post completed stock.')
+            if transfers:
+                require(all(entry.get(field) == old.get(field) for field in ('finishedProductId', 'unit', 'quantity')),
+                        'The product, unit and batch quantity are locked after a transfer.')
             require(all(isinstance(entry.get(field), str) and 0 < len(entry[field].strip()) <= 200
                         for field in ('id', 'code', 'stage', 'unit')), 'Enter a product code, stage and unit.')
             require(all(isinstance(entry.get(field, ''), str) and len(entry.get(field, '')) <= limit

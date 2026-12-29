@@ -81,6 +81,7 @@ class FinishedStockEditor(APIView):
         if values['category'] not in {'carrier-bags','flat-bags','packing'} | set(FinishedStockItem.objects.values_list('category',flat=True)):
             raise serializers.ValidationError('Select an existing finished-goods category.')
         if values['unit'] != item.unit:
+            from .finished_stock import wip_movements
             ledger = shared('inventory-ledger', {'movements':[], 'allocations':[], 'dispatches':[]})
             linked = any(row.get('productId') == pk for rows in ledger.values() if isinstance(rows,list) for row in rows)
             from .models import WorkflowOrder, WorkflowJob
@@ -88,7 +89,7 @@ class FinishedStockEditor(APIView):
                 if isinstance(value,dict): return any(k in {'itemId','productId'} and v == pk or mentions(v) for k,v in value.items())
                 return isinstance(value,list) and any(mentions(v) for v in value)
             linked = linked or any(mentions(data) for model in (WorkflowOrder,WorkflowJob) for data in model.objects.values_list('data',flat=True))
-            if item.opening_stock or item.purchase_lines.exists() or linked:
+            if item.opening_stock or item.purchase_lines.exists() or linked or any(row['productId'] == pk for row in wip_movements()):
                 raise serializers.ValidationError('This unit is already used by stock or orders. Create a separate variant to use a different unit.')
             if not Unit.objects.filter(code=values['unit'],is_active=True).exists():
                 raise serializers.ValidationError('Select an active unit from Masters.')
@@ -97,6 +98,8 @@ class FinishedStockEditor(APIView):
             movement_dates += [line.order.order_date.isoformat() for line in item.purchase_lines.filter(stock_posted=True).select_related('order')]
             from .models import GoodsReceivedLine
             movement_dates += [line.note.receipt_date.isoformat() for line in GoodsReceivedLine.objects.filter(purchase_line__stock_item=item).select_related('note')]
+            from .finished_stock import wip_movements
+            movement_dates += [row['date'] for row in wip_movements() if row['productId'] == pk]
             if values['opening_date'] > timezone.localdate() or any(day < values['opening_date'].isoformat() for day in movement_dates):
                 raise serializers.ValidationError('Opening date must be on or before existing movements and cannot be in the future.')
         identity_fields = ('name','unit','category','subgroup','customer','size','brand','packing_size')

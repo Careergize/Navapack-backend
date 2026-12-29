@@ -6,7 +6,7 @@ from rest_framework import permissions, serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from .models import FinishedStockItem, PurchaseOrderLine, GoodsReceivedLine
+from .models import FinishedStockItem, PurchaseOrderLine, GoodsReceivedLine, SharedEntry
 
 
 class FinishedStockInput(serializers.Serializer):
@@ -41,6 +41,17 @@ def item_label(item):
     if item is None:
         return ''
     return ' · '.join(value for value in (item.name, item.size, item.brand, item.packing_size, item.customer, item.unit) if value)
+
+
+def wip_movements():
+    wip = SharedEntry.objects.filter(pk='work-in-progress').values_list('content', flat=True).first() or []
+    return [
+        {'id': f"wip-{move['id']}", 'productId': move['productId'], 'date': move['date'],
+         'type': 'IN', 'quantity': float(move['quantity']), 'unit': move['unit'],
+         'reference': f"WIP-{move['id']}", 'wipId': row['id'], 'batch': 'work-in-progress',
+         'movementPurpose': 'receipt'}
+        for row in wip for move in row.get('transfers', [])
+    ]
 
 
 class FinishedStockSnapshot(APIView):
@@ -85,6 +96,7 @@ class FinishedStockSnapshot(APIView):
                          'batch': 'reference-stock', 'movementPurpose': 'receipt',
                          'purchaseOrderId': str(line.note.purchase_order_id), 'goodsReceivedNoteId': str(line.note_id)}
                         for line in grn_lines if line.quantity_received > line.damaged_quantity]
+        wip_receipts = wip_movements()
         return Response({'products': [item_data(item) for item in FinishedStockItem.objects.all()],
                          'canCreateItem': request.user.has_perm('erp.add_finishedstockitem'),
                          'receipts': [{'id': f'purchase-line-{line.pk}', 'productId': line.stock_item_id,
@@ -92,4 +104,4 @@ class FinishedStockSnapshot(APIView):
                                        'quantity': float(line.quantity), 'unit': line.unit,
                                        'reference': line.order.number, 'remarks': line.order.notes,
                                        'customer': line.order.supplier_name, 'batch': 'reference-stock',
-                                       'movementPurpose': 'receipt', 'purchaseOrderId': str(line.order_id)} for line in lines] + grn_receipts})
+                                       'movementPurpose': 'receipt', 'purchaseOrderId': str(line.order_id)} for line in lines] + grn_receipts + wip_receipts})

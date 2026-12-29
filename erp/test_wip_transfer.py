@@ -1,0 +1,36 @@
+from uuid import uuid4
+
+from accounts.identity import get_user_model
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from .models import FinishedStockItem, SharedEntry
+
+
+class WipTransferTests(APITestCase):
+    def test_partial_transfer_replay_and_overpost(self):
+        user = get_user_model().objects.create_superuser(username='wip-transfer-test', password='local-test-password')
+        self.client.force_authenticate(user)
+        today = timezone.localdate()
+        product = FinishedStockItem.objects.create(id='wip-test', name='Test film', category='packing',
+                                                   unit='kg', opening_stock=0, opening_date=today)
+        row = {'id': str(uuid4()), 'code': 'WIP-1', 'unit': 'kg', 'stage': 'Printing', 'group': 'Virgin',
+               'date': today.isoformat(), 'quantity': '10', 'finishedProductId': product.pk}
+        self.client.put('/api/erp/shared-entries/work-in-progress/', {
+            'content': [row], 'commandId': str(uuid4()), 'expectedVersion': 0,
+        }, format='json')
+        url = '/api/erp/work-in-progress/transfers/'
+        request = {'rowId': row['id'], 'quantity': '4.25', 'requestId': str(uuid4())}
+        saved = self.client.post(url, request, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertEqual(self.client.post(url, request, format='json').status_code, 200)
+        self.assertEqual(self.client.post(url, {**request, 'quantity': '1'}, format='json').status_code, 409)
+        self.assertEqual(self.client.post(url, {**request, 'requestId': str(uuid4()), 'quantity': '6'}, format='json').status_code, 400)
+        entry = SharedEntry.objects.get(pk='work-in-progress')
+        self.assertEqual(len(entry.content[0]['transfers']), 1)
+        forged = self.client.put('/api/erp/shared-entries/work-in-progress/', {
+            'content': [row], 'commandId': str(uuid4()), 'expectedVersion': entry.version,
+        }, format='json')
+        self.assertEqual(forged.status_code, 400)
+        receipts = self.client.get('/api/erp/finished-stock/').data['receipts']
+        self.assertEqual([r['quantity'] for r in receipts if r.get('wipId') == row['id']], [4.25])
