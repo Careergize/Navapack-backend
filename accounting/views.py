@@ -24,8 +24,9 @@ class Bootstrap(AccountingAPIView):
         access(request.user)
         b = Book.objects.first()
         from .models import CostCentre
+        from .company_features import profile
         from erp.models import Customer
-        return Response({'book': {'id':b.pk,'company':b.company,'currency':b.currency,'startDate':str(b.start_date),'fiscalMonth':b.fiscal_month,'valuation':b.valuation,'ledAccount':b.led_account,'closedThrough':str(b.closed_through) if b.closed_through else ''} if b else None,
+        return Response({'book': {'id':b.pk,'company':b.company,'currency':b.currency,'taxCountry':profile(b)['country'],'startDate':str(b.start_date),'fiscalMonth':b.fiscal_month,'valuation':b.valuation,'ledAccount':b.led_account,'closedThrough':str(b.closed_through) if b.closed_through else ''} if b else None,
             'accounts':list(Account.objects.order_by('code').values('code','name','alias','kind','cash','control','is_current','group_id','pnl_section','ledger_type','maintain_bill_by_bill','default_credit_period_days','check_credit_days','mailing_name','mailing_address','state','country','pincode','provide_bank_details','bank_name','bank_branch','bank_account_name','bank_account_number','bank_routing_code','tax_registration','opening_balance')),
             'parties':list(Party.objects.order_by('name').values('id','name','alias','kind','source','group_id','gstin','tax_registration','contact','maintain_bill_by_bill','default_credit_period_days','check_credit_days','mailing_name','mailing_address','state','country','pincode','provide_bank_details','bank_name','bank_branch','bank_account_name','bank_account_number','bank_routing_code','opening_balance')),
             'groups':list(AccountGroup.objects.order_by('name').values('id','name','alias','kind','parent_id','pnl_section','behaves_like_subledger','net_debit_credit','used_for_calculation','purchase_allocation')),

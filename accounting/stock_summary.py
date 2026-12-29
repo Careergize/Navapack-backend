@@ -125,9 +125,12 @@ class StockSummary(AccountingAPIView):
         for param, masters in (('group', groups), ('category', categories)):
             selected = request.query_params.get(param)
             if not selected: continue
+            if param == 'group' and selected == 'ungrouped':
+                filters['groupId'] = {None}
+                continue
             require(selected.isdigit() and any(g['id'] == int(selected) for g in masters), 'Select an existing stock group or category.')
             ids = {int(selected)}
-            while True:
+            while request.query_params.get('direct') != '1':
                 expanded = ids | {g['id'] for g in masters if g['parent_id'] in ids}
                 if expanded == ids: break
                 ids = expanded

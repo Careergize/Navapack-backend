@@ -79,3 +79,22 @@ class StockMasterOpeningTests(APITestCase):
         self.assertEqual(Decimal(r.data['periods'][0]['closing']['value']), 620000)
         self.assertEqual(Decimal(next(g for g in r.data['groups'] if g['id']==root)['closing']['value']),
                          Decimal('568333.33'))
+
+    def test_summary_direct_and_ungrouped_filters(self):
+        unit = self.post(action='master', kind='unit', name='kg').data['id']
+        root = self.post(action='master', kind='group', name='Materials').data['id']
+        child = self.post(action='master', kind='group', name='Resin', parent=root).data['id']
+        for name, group, qty in [('Root item', root, '2'), ('Child item', child, '3'), ('Loose item', None, '4')]:
+            response = self.post(action='product', name=name, sku=name, unit=unit, group=group,
+                                 openingQuantity=qty, openingRate='100')
+            self.assertEqual(response.status_code, 201, response.data)
+        url = '/api/erp/accounting/stock-summary/'
+        period = {'start':'2026-01-01', 'end':'2026-12-31', 'interval':'monthly'}
+        direct = self.client.get(url, {**period, 'group':root, 'direct':'1'})
+        self.assertEqual(direct.status_code, 200, direct.data)
+        self.assertEqual([p['name'] for p in direct.data['products']], ['Root item'])
+        self.assertEqual(Decimal(direct.data['total']['closing']['value']), 200)
+        loose = self.client.get(url, {**period, 'group':'ungrouped'})
+        self.assertEqual(loose.status_code, 200, loose.data)
+        self.assertEqual([p['name'] for p in loose.data['products']], ['Loose item'])
+        self.assertEqual(Decimal(loose.data['periods'][-1]['closing']['value']), 400)
