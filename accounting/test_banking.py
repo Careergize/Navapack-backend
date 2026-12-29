@@ -1,7 +1,7 @@
 from decimal import Decimal
 from rest_framework.test import APITestCase
 from . import tests as baseline
-from .models import Document, JournalLine
+from .models import Account, Document, JournalLine, VoucherDraft
 from .bank_models import BankProfile, BankTransaction, BankStatement, BankReconcileLink, BankCheque, BankDeposit
 
 
@@ -21,6 +21,73 @@ class BankingTests(APITestCase):
 
     def statement(self,content,opening='0',closing='0',**extra):
         return {'name':'Synthetic statement','csv':content,'mapping':{'date':'Date','amount':'Amount','reference':'Reference','description':'Description'},'opening':opening,'closing':closing,**extra}
+
+    def test_bank_reports_include_existing_ledgers_opening_and_period(self):
+        bank=BankProfile.objects.get(ledger_id='1200')
+        self.assertEqual(bank.kind,'bank')
+        self.assertEqual(BankProfile.objects.get(ledger_id='1100').kind,'cash')
+        Account.objects.filter(pk='1200').update(opening_balance=Decimal('1000'))
+        self.bank_id=bank.pk
+        payment=self.command('payment',number='PAY-REPORT',party=self.supplier,cashAccount='1200',amount='100')
+        self.assertEqual(payment.status_code,201,payment.data)
+        self.bank('import',**self.statement('Date,Amount,Reference,Description\n2026-02-03,-100,PAY-REPORT,Payment\n','1000','900'))
+        response=self.client.get('/api/erp/accounting/banking/',{'bank':bank.pk,'start':'2026-02-01','asOf':'2026-02-28'})
+        self.assertEqual(response.status_code,200,response.data)
+        data=response.data
+        self.assertEqual(Decimal(data['reconciliation']['bookBalance']),Decimal('900'))
+        self.assertEqual(data['activity'][0]['bookCount'],1)
+        self.assertEqual(data['activity'][0]['bankCount'],1)
+        self.assertEqual(len(data['statementReport']),1)
+        self.assertFalse(data['statementRows'][0]['reconciled'])
+        self.assertEqual(data['bookRows'][0]['number'],'PAY-REPORT')
+        self.assertEqual(self.bank('auto-match',asOf='2026-02-28').data['matched'],1)
+        data=self.client.get('/api/erp/accounting/banking/',{'bank':bank.pk,'start':'2026-02-01','asOf':'2026-02-28'}).data
+        self.assertTrue(data['statementRows'][0]['reconciled'])
+        self.assertTrue(data['bookRows'][0]['reconciled'])
+        earlier=self.client.get('/api/erp/accounting/banking/',{'bank':bank.pk,'start':'2026-01-01','asOf':'2026-01-31'}).data
+        self.assertEqual(Decimal(earlier['reconciliation']['bookBalance']),Decimal('1000'))
+        self.assertEqual(earlier['statementRows'],[])
+
+    def test_new_bank_ledger_is_available_without_configuration(self):
+        response=self.client.post('/api/erp/accounting/masters/accounts/',
+            {'code':'BANK-NEW','name':'New Bank','kind':'asset','cash':True,'opening_balance':'250'},format='json')
+        self.assertEqual(response.status_code,200,response.data)
+        profile=BankProfile.objects.get(ledger_id='BANK-NEW')
+        self.assertEqual(profile.kind,'bank')
+        data=self.client.get('/api/erp/accounting/banking/',{'bank':profile.pk,'asOf':'2026-02-01'}).data
+        self.assertEqual(Decimal(data['reconciliation']['bookBalance']),Decimal('250'))
+
+    def test_manual_reconciliation_and_payment_advice(self):
+        self.configure()
+        payment=self.command('payment',number='PAY-ADVICE',party=self.supplier,cashAccount='1200',amount='40')
+        self.assertEqual(payment.status_code,201,payment.data)
+        line=JournalLine.objects.get(document_id=payment.data['id'],account_id='1200')
+        result=self.bank('manual-reconcile',journals=[line.pk],bankDate='2026-02-05')
+        self.assertEqual(result.status_code,201,result.data)
+        self.assertEqual(self.bank('manual-reconcile',journals=[line.pk],bankDate='2026-02-05').status_code,400)
+        self.assertEqual(self.bank('advice-mark',journal=line.pk,mode='printed').status_code,200)
+        self.assertEqual(self.bank('advice-mark',journal=line.pk,mode='emailed',email='invalid').status_code,400)
+        self.assertEqual(self.bank('advice-mark',journal=line.pk,mode='emailed',email='test@example.com').status_code,200)
+        report=self.client.get('/api/erp/accounting/banking/',{'bank':self.bank_id,'start':'2026-02-01','asOf':'2026-02-28'}).data
+        self.assertEqual(report['manualRows'][0]['bankDate'],'2026-02-05')
+        self.assertTrue(report['adviceReport'][0]['reconciled'])
+        self.assertTrue(report['adviceReport'][0]['printed'])
+        self.assertTrue(report['adviceReport'][0]['emailed'])
+        self.assertEqual(self.bank('unreconcile',id=result.data['id'],reason='Correction').status_code,200)
+        report=self.client.get('/api/erp/accounting/banking/',{'bank':self.bank_id,'asOf':'2026-02-28'}).data
+        self.assertFalse(report['adviceReport'][0]['reconciled'])
+
+    def test_postdated_summary_uses_bank_drafts_without_posting(self):
+        from uuid import uuid4
+        self.configure()
+        draft=VoucherDraft.objects.create(command=uuid4(),kind='payment',date='2026-03-10',status='post-dated',
+            payload={'number':'PDC-1','f':{'cashAccount':'1200','amount':'75'}},actor=self.admin)
+        VoucherDraft.objects.create(command=uuid4(),kind='payment',date='2026-03-11',status='post-dated',
+            payload={'f':{'cashAccount':'1100','amount':'20'}},actor=self.admin)
+        response=self.client.get('/api/erp/accounting/banking/',{'bank':self.bank_id,'start':'2026-03-01','asOf':'2026-03-31'})
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual([r.get('draft') for r in response.data['postDated']],[draft.pk])
+        self.assertFalse(Document.objects.exists())
 
     def test_import_matching_balances_duplicate_import_and_audit(self):
         self.configure()

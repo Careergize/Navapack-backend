@@ -143,3 +143,12 @@ class BankPaymentInstruction(models.Model):
     confirmation=models.CharField(max_length=200,blank=True)
     history=models.JSONField(default=list)
     actor=models.ForeignKey('accounts.User',on_delete=models.PROTECT)
+
+
+class BankAdviceStatus(models.Model):
+    company=models.ForeignKey(Book,default=company_id,on_delete=models.PROTECT)
+    objects=ScopedManager()
+    journal=models.OneToOneField(JournalLine,on_delete=models.PROTECT)
+    printed=models.BooleanField(default=False)
+    emailed=models.BooleanField(default=False)
+    email=models.EmailField(blank=True)

@@ -3,12 +3,12 @@ import io
 from decimal import Decimal
 from uuid import uuid4
 from django.db import transaction, IntegrityError
-from django.db.models import Sum
+from django.db.models import Sum, F, Q
 from django.http import HttpResponse
 from rest_framework.response import Response
 from .api import AccountingAPIView
-from .models import Book, Account, AccountGroup, JournalLine
-from .bank_models import BankProfile, BankStatement, BankTransaction, BankReconciliation, BankReconcileLink, ChequeBook, BankCheque, BankDeposit, BankDepositLine, BankPaymentInstruction
+from .models import Book, Account, AccountGroup, JournalLine, VoucherDraft
+from .bank_models import BankProfile, BankStatement, BankTransaction, BankReconciliation, BankReconcileLink, ChequeBook, BankCheque, BankDeposit, BankDepositLine, BankPaymentInstruction, BankAdviceStatus
 from .bank_services import parse_statement, import_statement, suggestions, reconcile, statement_voucher, available_journals, available_transactions
 from .services import require, day, text, ZERO, post
 from .stock_api import reference
@@ -18,9 +18,20 @@ from .views import access
 def mask(value):return ('*'*max(0,len(value)-4))+value[-4:] if value else ''
 
 
+def ensure_bank_profile(account):
+    """Register a cash/bank ledger without changing its accounting balance."""
+    if not account.cash or not account.company_id:return None
+    group=account.group.name.lower() if account.group_id else ''
+    kind='cash' if 'cash' in group or account.name.strip().lower()=='cash' else 'bank'
+    return BankProfile.objects.get_or_create(ledger=account,defaults={'company_id':account.company_id,'kind':kind,
+        'bank_name':account.bank_name,'branch':account.bank_branch,'account_number':account.bank_account_number[:60],
+        'routing_code':account.bank_routing_code[:40],'country':account.country[:60]})[0]
+
+
 def profile_data(bank,as_of):
     values=JournalLine.objects.filter(account=bank.ledger,document__date__lte=as_of).aggregate(debit=Sum('debit'),credit=Sum('credit'))
-    balance=(values['debit'] or ZERO)-(values['credit'] or ZERO)
+    opening=bank.ledger.opening_balance if as_of>=Book.objects.get().start_date else ZERO
+    balance=opening+(values['debit'] or ZERO)-(values['credit'] or ZERO)
     return {'id':bank.pk,'ledger':bank.ledger_id,'name':bank.ledger.name,'kind':bank.kind,'bankName':bank.bank_name,'country':bank.country,'accountNumber':mask(bank.account_number),'branch':bank.branch,'routingCode':bank.routing_code,'provider':bank.provider,'bookBalance':str(balance),'chequeLayout':bank.cheque_layout}
 
 
@@ -28,10 +39,89 @@ class Banking(AccountingAPIView):
     def get(self,request):
         access(request.user)
         as_of=day(request.query_params.get('asOf')) if request.query_params.get('asOf') else __import__('datetime').date.today()
-        profiles=list(BankProfile.objects.select_related('ledger'))
+        profiles=list(BankProfile.objects.select_related('ledger','ledger__group'))
         payload={'profiles':[profile_data(b,as_of) for b in profiles],'accounts':list(Account.objects.filter(cash=True).values('code','name')),'currency':Book.objects.get().currency,'providers':[{'id':'manual','name':'Manual statements and reconciliation'},{'id':'file','name':'Bank file upload (user submits to bank)'}],'livePaymentProcessing':False}
-        bank=reference(BankProfile,request.query_params['bank']) if request.query_params.get('bank') else profiles[0] if profiles else None
+        payload['activity']=[]
+        for profile in profiles:
+            if profile.kind!='bank':continue
+            books=list(available_journals(profile,as_of));statement=list(available_transactions(profile,as_of))
+            payload['activity'].append({'bank':profile.pk,'bookCount':len(books),'bankCount':len(statement),
+                'books':str(sum((l.debit-l.credit for l in books),ZERO)),
+                'bankOnly':str(sum((r.amount for r in statement),ZERO))})
+        bank=reference(BankProfile,request.query_params['bank']) if request.query_params.get('bank') else next((p for p in profiles if p.kind=='bank'),profiles[0] if profiles else None)
         if not bank:return Response(payload)
+        start=day(request.query_params['start']) if request.query_params.get('start') else min(Book.objects.get().start_date,as_of)
+        require(start<=as_of,'The report start must be on or before its end.')
+        linked=BankReconcileLink.objects.filter(active=True,reconciliation__bank_date__lte=as_of)
+        matched_rows=set(linked.filter(transaction__bank=bank).values_list('transaction_id',flat=True))
+        matched_lines=set(linked.filter(journal__account=bank.ledger).values_list('journal_id',flat=True))
+        reconciliation_links={l.journal_id:l.reconciliation for l in linked.filter(journal__account=bank.ledger)
+            .select_related('reconciliation')}
+        payload['manualRows']=[]
+        for line in JournalLine.objects.filter(account=bank.ledger,document__date__lte=as_of).exclude(document__kind='opening').select_related('document','party').order_by('document__date','pk'):
+            group=reconciliation_links.get(line.pk)
+            payload['manualRows'].append({'journal':line.pk,'date':str(line.document.date),'number':line.document.number,
+                'kind':line.document.kind,'party':line.party.name if line.party else line.document.notes,
+                'amount':str(line.debit-line.credit),'bankDate':str(group.bank_date) if group else '',
+                'reconciliation':group.pk if group else None})
+        all_matched_lines=set(linked.filter(journal__isnull=False).values_list('journal_id',flat=True))
+        all_matched_rows=set(linked.filter(transaction__isnull=False).values_list('transaction_id',flat=True))
+        statement_matches=dict(linked.filter(transaction__isnull=False).values_list('transaction_id','reconciliation_id'))
+        payload['statementReport']=[{'bank':r.bank_id,'bankName':r.bank.ledger.name,'id':r.pk,'date':str(r.date),
+            'reference':r.reference,'description':r.description,'amount':str(r.amount),'reconciled':r.pk in all_matched_rows,
+            'reconciliation':statement_matches.get(r.pk)}
+            for r in BankTransaction.objects.filter(date__range=(start,as_of)).select_related('bank__ledger').order_by('date','pk')]
+        payload['register']=[]
+        for profile in profiles:
+            if profile.kind!='bank':continue
+            cheques=list(BankCheque.objects.filter(bank=profile,journal__document__date__lte=as_of)
+                .filter(Q(date__range=(start,as_of))|Q(journal__document__date__range=(start,as_of))))
+            available=sum(max(0,b.last-b.next_number+1) for b in ChequeBook.objects.filter(bank=profile))
+            counts={'available':available,'unreconciled':0,'reconciled':0,'blank':0,'cancelled':0,'outOfPeriod':0,'total':len(cheques)}
+            for c in cheques:
+                if not start<=c.date<=as_of:counts['outOfPeriod']+=1
+                elif c.status in {'cancelled','dishonoured'}:counts['cancelled']+=1
+                elif c.journal_id in all_matched_lines:counts['reconciled']+=1
+                else:counts['unreconciled']+=1
+            payload['register'].append({'bank':profile.pk,'name':profile.ledger.name,**counts})
+        payload['statementRows']=[{'id':r.pk,'date':str(r.date),'reference':r.reference,'description':r.description,
+            'amount':str(r.amount),'reconciled':r.pk in matched_rows,'reconciliation':statement_matches.get(r.pk)} for r in BankTransaction.objects.filter(bank=bank,date__lte=as_of).order_by('date','pk')]
+        payload['bookRows']=[{'id':l.pk,'date':str(l.document.date),'number':l.document.number,'kind':l.document.kind,
+            'party':l.party.name if l.party else '', 'amount':str(l.debit-l.credit),'reconciled':l.pk in matched_lines}
+            for l in JournalLine.objects.filter(account=bank.ledger,document__date__lte=as_of).exclude(document__kind='opening').select_related('document','party').order_by('document__date','pk')]
+        payload['postDated']=[{'id':c.pk,'date':str(c.date),'voucherDate':str(c.journal.document.date),'number':c.number,
+            'voucher':c.journal.document.number,'party':c.payee,'direction':c.direction,'amount':str(c.amount)}
+            for c in BankCheque.objects.filter(bank=bank,date__gt=F('journal__document__date'),date__range=(start,as_of),
+                journal__document__date__lte=as_of,status='issued').select_related('journal__document').order_by('date')]
+        for draft in VoucherDraft.objects.filter(status='post-dated',date__range=(start,as_of),kind__in=['payment','receipt','transfer']).order_by('date'):
+            form=draft.payload.get('f',{})
+            direction='outgoing' if draft.kind=='payment' else 'incoming'
+            if draft.kind=='transfer':
+                if form.get('fromAccount')==bank.ledger_id:direction='outgoing'
+                elif form.get('toAccount')==bank.ledger_id:direction='incoming'
+                else:continue
+            elif form.get('cashAccount')!=bank.ledger_id:continue
+            payload['postDated'].append({'id':'draft-'+str(draft.pk),'date':str(draft.date),'voucherDate':str(draft.date),
+                'number':'','voucher':draft.payload.get('number',''),'party':'','direction':direction,
+                'amount':str(form.get('amount') or '0'),'draft':draft.pk})
+        payload['depositCandidates']=[{'id':c.pk,'journal':c.journal_id,'date':str(c.journal.document.date),
+            'instrumentDate':str(c.date),'number':c.number,'party':c.payee,'printed':bool(c.print_count),'amount':str(c.amount)}
+            for c in BankCheque.objects.filter(bank=bank,direction='incoming',status='issued',
+                journal__document__date__range=(start,as_of)).select_related('journal__document').order_by('journal__document__date')]
+        advice_status={s.journal_id:s for s in BankAdviceStatus.objects.all()}
+        bank_names={p.ledger_id:(p.pk,p.ledger.name) for p in profiles if p.kind=='bank'}
+        payload['adviceReport']=[]
+        for line in JournalLine.objects.filter(account_id__in=bank_names,document__date__range=(start,as_of),
+                document__kind='payment',credit__gt=F('debit'),document__reversal_of__isnull=True,
+                document__reversal__isnull=True).select_related('document__party','party').order_by('document__date','pk'):
+            status=advice_status.get(line.pk);bid,bname=bank_names[line.account_id]
+            party=line.document.party or line.party
+            payload['adviceReport'].append({'journal':line.pk,'document':line.document_id,'bank':bid,'bankName':bname,
+                'date':str(line.document.date),'party':party.name if party else line.document.notes,
+                'partyId':party.pk if party else None,'number':line.document.number,'kind':line.document.kind,
+                'amount':str(line.credit-line.debit),'reconciled':line.pk in all_matched_lines,
+                'printed':status.printed if status else False,'emailed':status.emailed if status else False,
+                'email':status.email if status else ''})
         rows=list(available_transactions(bank,as_of));lines=list(available_journals(bank,as_of))
         latest=BankStatement.objects.filter(bank=bank,start__lte=as_of).order_by('-end','-pk').first()
         bank_balance=latest.opening+sum((Decimal(r['amount']) for r in latest.rows if r['date']<=str(as_of)),ZERO) if latest else None
@@ -46,7 +136,7 @@ class Banking(AccountingAPIView):
             reconciliation={'bookBalance':str(book_balance),'bankBalance':str(bank_balance) if bank_balance is not None else None,'bankBalanceThrough':str(min(as_of,latest.end)) if latest else None,'unpresentedPayments':str(outstanding_payments),'unclearedReceipts':str(outstanding_receipts),'unrecordedBankNet':str(bank_only),'adjustedBookBalance':str(adjusted),'difference':str(bank_balance-adjusted) if bank_balance is not None else None},
             matches=[{'id':g.pk,'bankDate':str(g.bank_date),'notes':g.notes,'actor':g.actor.get_username(),'active':g.active,'cancelReason':g.cancel_reason,'transactionIds':list(g.links.filter(transaction__isnull=False).values_list('transaction_id',flat=True)),'journalIds':list(g.links.filter(journal__isnull=False).values_list('journal_id',flat=True))} for g in BankReconciliation.objects.filter(bank=bank,bank_date__lte=as_of).select_related('actor').order_by('-pk')],
             suggestions=suggestions(bank,as_of=as_of),chequeBooks=list(ChequeBook.objects.filter(bank=bank).values('id','prefix','first','last','next_number')),
-            cheques=[{'id':c.pk,'number':c.number,'direction':c.direction,'date':str(c.date),'payee':c.payee,'amount':str(c.amount),'status':('cleared' if c.status=='issued' and BankReconcileLink.objects.filter(journal=c.journal,active=True,reconciliation__bank_date__lte=as_of).exists() else c.status),'journal':c.journal_id,'document':c.journal.document_id,'printed':c.print_count,'confirmation':c.confirmation} for c in BankCheque.objects.filter(bank=bank,date__lte=as_of).select_related('journal')],
+            cheques=[{'id':c.pk,'number':c.number,'direction':c.direction,'date':str(c.date),'voucherDate':str(c.journal.document.date),'payee':c.payee,'amount':str(c.amount),'status':('cleared' if c.status=='issued' and BankReconcileLink.objects.filter(journal=c.journal,active=True,reconciliation__bank_date__lte=as_of).exists() else c.status),'journal':c.journal_id,'document':c.journal.document_id,'printed':c.print_count,'confirmation':c.confirmation} for c in BankCheque.objects.filter(bank=bank,journal__document__date__lte=as_of).select_related('journal__document')],
             deposits=list(BankDeposit.objects.filter(bank=bank,date__lte=as_of).values('id','number','date','amount','notes','cancelled')),
             payments=[{'id':p.pk,'payee':p.payee,'beneficiaryAccount':mask(p.beneficiary_account),'beneficiaryBank':p.beneficiary_bank,'reference':p.reference,'amount':str(p.amount),'status':p.status,'confirmation':p.confirmation,'document':p.journal.document_id,'history':p.history} for p in BankPaymentInstruction.objects.filter(bank=bank).select_related('journal')],
             voucherChoices=[{'journal':l.pk,'document':l.document_id,'number':l.document.number,'date':str(l.document.date),'amount':str(l.debit-l.credit),'party':l.document.party.name if l.document.party else ''} for l in JournalLine.objects.filter(account=bank.ledger,document__date__lte=as_of,document__reversal_of__isnull=True,document__reversal__isnull=True).select_related('document__party')])
@@ -86,6 +176,33 @@ class Banking(AccountingAPIView):
             else:profile=BankProfile.objects.create(ledger=ledger,**values)
             return Response({'id':profile.pk},status=201)
         bank=reference(BankProfile,p.get('bank'))
+        if action=='manual-reconcile':
+            ids=p.get('journals')
+            require(isinstance(ids,list) and ids and len(ids)==len(set(ids)),'Select distinct book entries.')
+            lines=list(available_journals(bank).filter(pk__in=ids))
+            require(len(lines)==len(ids),'Select unreconciled entries for this bank.')
+            when=day(p.get('bankDate'))
+            require(all(l.document.date<=when for l in lines),'Bank date cannot precede the voucher date.')
+            group=BankReconciliation.objects.create(bank=bank,bank_date=when,actor=user,notes='Manual bank reconciliation')
+            for line in lines:
+                BankReconcileLink.objects.create(reconciliation=group,journal=line)
+            return Response({'id':group.pk},status=201)
+        if action=='advice-mark':
+            line=reference(JournalLine,p.get('journal'),account=bank.ledger)
+            require(line.credit>line.debit and line.document.kind=='payment' and not hasattr(line.document,'reversal'),
+                'Select an active bank payment.')
+            mode=p.get('mode');require(mode in {'printed','emailed'},'Choose printed or emailed.')
+            status,_=BankAdviceStatus.objects.get_or_create(journal=line)
+            if mode=='printed':status.printed=True
+            else:
+                from django.core.validators import validate_email
+                from django.core.exceptions import ValidationError as DjangoValidationError
+                email=text(p.get('email'),254)
+                try:validate_email(email)
+                except DjangoValidationError:require(False,'Enter a valid email address.')
+                status.emailed=True;status.email=email
+            status.save()
+            return Response({'id':status.pk})
         if action=='preview-import':
             rows,opening,closing,start,end,_,_=parse_statement(p)
             return Response({'rows':rows,'opening':str(opening),'closing':str(closing),'start':str(start),'end':str(end)})

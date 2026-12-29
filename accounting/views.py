@@ -56,6 +56,8 @@ class Bootstrap(AccountingAPIView):
             Account.objects.create(code=code,name=name,kind=kind,cash=cash,control=code in {'1300','1400','1500','2100','2200','2300','1600'})
         from .masters import seed_masters
         seed_masters(book=Book.objects.first(), account_model=Account)
+        from .banking import ensure_bank_profile
+        for account in Account.objects.filter(cash=True):ensure_bank_profile(account)
         return self.get(request)
 
 
@@ -118,6 +120,9 @@ class Masters(AccountingAPIView):
                 obj = Account.objects.create(code=text(p.get('code'),30),name=text(p.get('name'),150),kind=p['kind'],cash=p.get('cash',False),group=master_group(p,p['kind']),**metadata)
             except IntegrityError:
                 raise ValidationError('Account code already exists.')
+            if obj.cash:
+                from .banking import ensure_bank_profile
+                ensure_bank_profile(obj)
             return Response({'id':obj.pk})
         access(request.user, admin=True)
         if kind in {'group-update', 'group-delete'}:
