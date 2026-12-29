@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4, uuid5, NAMESPACE_URL
 from accounts.identity import get_user_model
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Sum, Q
 from django.utils import timezone
 from rest_framework import serializers, permissions
 from rest_framework.exceptions import PermissionDenied, APIException
@@ -135,7 +135,8 @@ def validate_existing_manufacturing_item(item, *, production_for_stock=False):
         fail('Confirm a zero stock balance before manufacturing an existing item with unrecorded stock.')
     balance = product.opening_stock
     balance += sum((line.quantity for line in PurchaseOrderLine.objects.filter(stock_item=product, stock_posted=True)), Decimal(0))
-    balance += sum((line.quantity_received - line.damaged_quantity for line in GoodsReceivedLine.objects.filter(purchase_line__stock_item=product)), Decimal(0))
+    balance += sum((line.quantity_received - line.damaged_quantity for line in GoodsReceivedLine.objects.filter(
+        Q(purchase_line__stock_item=product) | Q(purchase_line__isnull=True, stock_item=product))), Decimal(0))
     from .operational_records import shared, quantity
     from .finished_stock import wip_movements
     balance += sum((quantity(row['quantity']) for row in wip_movements() if row['productId'] == product.pk), Decimal(0))

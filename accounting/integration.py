@@ -104,19 +104,43 @@ def shared_saved(key, content, previous, user):
 def purchase_received(order, user, note=None):
     book = Book.objects.first()
     if not book: return
-    rows=note.lines.select_related('purchase_line','purchase_line__stock_item') if note else order.lines.select_related('stock_item').all()
+    rows=note.lines.select_related('purchase_line','purchase_line__stock_item','purchase_line__raw_material','stock_item','raw_material') if note else order.lines.select_related('stock_item','raw_material').all()
     for row in rows:
-        line=row.purchase_line if note else row
-        if not (line.stock_item_id or line.raw_material_id): continue
+        line=row.purchase_line if note and row.purchase_line_id else row
+        stock_item_id = line.stock_item_id if hasattr(line, 'stock_item_id') else None
+        raw_material_id = line.raw_material_id if hasattr(line, 'raw_material_id') else None
+        if not (stock_item_id or raw_material_id): continue
         qty=row.quantity_received-row.damaged_quantity if note else line.quantity
         if qty <= 0: continue
         source=f'grn:{note.pk}:{row.pk}' if note else f'purchase-receipt:{order.pk}:{line.pk}'
-        item = f'raw:{line.raw_material_id}' if line.raw_material_id else f'finished:{line.stock_item_id}'
-        value, currency = qty * line.unit_price, order.currency
-        if currency != book.currency and book.currency == 'UGX' and order.exchange_rate_to_ugx:
+        item = f'raw:{raw_material_id}' if raw_material_id else f'finished:{stock_item_id}'
+        unit_price = line.unit_price if hasattr(line, 'unit_price') else row.unit_price_snapshot
+        value, currency = qty * unit_price, order.currency if order else note.print_snapshot.get('currency', 'UGX')
+        if order and currency != book.currency and book.currency == 'UGX' and order.exchange_rate_to_ugx:
             value *= order.exchange_rate_to_ugx
             currency = book.currency
+
+        # AccountERP-originated purchase orders also receive their linked stock-order
+        # quantity once. The operational RawMovement/GRN receipt is recorded by the caller.
+        account_order = order.accounting_order if order and order.accounting_order_id else None
+        if account_order and currency == book.currency:
+            from .stock_api import move_stock
+            from .stock_models import StockMaster
+            from uuid import uuid5, NAMESPACE_URL
+            location, _ = StockMaster.objects.get_or_create(kind='godown', name='Main Location')
+            net_unit_price = account_order.unit_price * (Decimal(1) - account_order.discount / Decimal(100))
+            converted_unit_price = net_unit_price * (order.exchange_rate_to_ugx or Decimal(1)) if order.currency != book.currency else net_unit_price
+            move_stock({
+                'commandId': str(uuid5(NAMESPACE_URL, source)), 'kind': 'receipt',
+                'number': f'GRN-{note.pk}-{row.pk}' if note else f'PO-{order.pk}-{line.pk}',
+                'date': str(note.receipt_date if note else order.order_date),
+                'product': account_order.product_id, 'godown': location.pk,
+                'quantity': str(qty), 'unitRate': str(converted_unit_price),
+                'totalCost': str(money(qty * converted_unit_price)), 'order': account_order.pk,
+                'notes': f'Received against {account_order.number}',
+            }, user, book)
+            continue
         payload={'kind':'stock-receipt','number':f'VAL-{source}','date':str(note.receipt_date if note else order.order_date),
-            'item':item,'unit':line.unit,'quantity':str(qty),
+            'item':item,'unit':line.unit if hasattr(line, 'unit') else row.unit_snapshot,'quantity':str(qty),
             'value':str(money(value)),'contra':'2300','currency':currency}
         enqueue(source,payload,user)

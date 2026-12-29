@@ -28,6 +28,96 @@ class GRNTests(TestCase):
     def receipts(self):
         return [row for row in self.client.get('/api/erp/finished-stock/').data['receipts'] if row.get('purchaseOrderId') == str(self.po['id'])]
 
+    def test_accounting_purchase_order_appears_in_grn_and_receipt_fulfils_same_order(self):
+        from accounting.stock_models import StockEntry, StockOrder
+        from inventory.models import RawMaterial, RawMovement
+
+        setup = self.client.post('/api/erp/accounting/setup/', {
+            'company': 'Linked purchase test', 'currency': 'UGX', 'startDate': self.body['receipt_date'],
+            'fiscalMonth': 1, 'valuation': 'weighted-average',
+        }, format='json')
+        self.assertEqual(setup.status_code, 200, setup.data)
+        material = RawMaterial.objects.create(id='linked-account-po-raw', name='Linked Resin', category='virgin', unit='kg', opening_date=timezone.localdate())
+        from accounting.models import Party
+        supplier = Party.objects.create(name='Account supplier', kind='supplier')
+        account_order = self.client.post('/api/erp/accounting/purchase-orders/', {
+            'number': 'AC-PO-GRN-01', 'date': self.body['receipt_date'], 'requiredDate': self.body['receipt_date'],
+            'party': supplier.pk, 'product': f'raw:{material.pk}', 'quantity': '12',
+            'unitPrice': '5', 'discount': '0', 'currency': 'UGX',
+        }, format='json')
+        self.assertEqual(account_order.status_code, 201, account_order.data)
+        operational = self.client.get('/api/erp/purchase-orders/').data['results']
+        linked = next(row for row in operational if row.get('supplier_reference') == 'AC-PO-GRN-01')
+        self.assertTrue(linked['can_receive'])
+        self.assertEqual(linked['lines'][0]['raw_material'], material.pk)
+
+        body = {'request_id': str(uuid4()), 'purchase_order': linked['id'], 'receipt_date': self.body['receipt_date'],
+                'lines': [{'purchase_line': linked['lines'][0]['id'], 'quantity_received': '7',
+                           'damaged_quantity': '1', 'missing_quantity': '0', 'remarks': ''}]}
+        saved = self.client.post('/api/erp/goods-received-notes/', body, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        account_stock_order = StockOrder.objects.get(pk=account_order.data['id'])
+        entry = StockEntry.objects.get(order=account_stock_order)
+        self.assertEqual(entry.quantity, Decimal('6'))
+        self.assertEqual(RawMovement.objects.get(id=f"grn:{saved.data['lines'][0]['id']}").quantity, Decimal('6'))
+
+    def test_preexisting_accounting_purchase_order_is_backfilled_into_grn_options(self):
+        from accounting.models import Party
+        from accounting.stock_models import StockMaster, StockOrder, StockProduct
+        from inventory.models import RawMaterial
+
+        setup = self.client.post('/api/erp/accounting/setup/', {
+            'company': 'Legacy purchase test', 'currency': 'UGX', 'startDate': self.body['receipt_date'],
+            'fiscalMonth': 1, 'valuation': 'weighted-average',
+        }, format='json')
+        self.assertEqual(setup.status_code, 200, setup.data)
+        material = RawMaterial.objects.create(id='legacy-account-po-raw', name='Legacy Resin', category='virgin', unit='kg', opening_date=timezone.localdate())
+        supplier = Party.objects.create(name='Legacy supplier', kind='supplier')
+        unit, _ = StockMaster.objects.get_or_create(kind='unit', name='kg')
+        product = StockProduct.objects.create(name=material.name, sku='LEGACY-RM-1', unit=unit, source_reference=f'raw:{material.pk}')
+        legacy = StockOrder.objects.create(kind='purchase', number='LEGACY-PO-1', date=timezone.localdate(),
+            required_date=timezone.localdate(), party=supplier, product=product, quantity=5, unit_price=3, currency='UGX')
+        listing = self.client.get('/api/erp/purchase-orders/')
+        self.assertEqual(listing.status_code, 200, listing.data)
+        linked = next(row for row in listing.data['results'] if row.get('supplier_reference') == legacy.number)
+        self.assertTrue(linked['can_receive'])
+        self.assertEqual(linked['lines'][0]['raw_material'], material.pk)
+
+    def test_standalone_grn_without_purchase_order_adds_stock_and_prints(self):
+        from inventory.models import RawMaterial, RawMovement
+
+        material = RawMaterial.objects.create(id='standalone-grn-raw', name='Direct Resin', category='virgin', unit='kg', opening_date=timezone.localdate())
+        request_id = str(uuid4())
+        body = {'request_id': request_id, 'purchase_order': None, 'supplier_name': 'Direct supplier',
+                'receipt_date': self.body['receipt_date'], 'print_fields': {'currency': 'UGX', 'reference': 'INV-42'},
+                'lines': [{'raw_material': material.pk, 'description': material.name, 'unit': 'kg',
+                           'quantity_ordered': '10', 'unit_price': '4.50', 'quantity_received': '8',
+                           'damaged_quantity': '1', 'missing_quantity': '1', 'remarks': 'Direct receipt'}]}
+        saved = self.client.post('/api/erp/goods-received-notes/', body, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertIsNone(saved.data['purchase_order'])
+        self.assertEqual(saved.data['po_number'], '')
+        self.assertEqual(saved.data['print_details']['reference'], 'INV-42')
+        self.assertEqual(saved.data['print_details']['total'], '36.00')
+        self.assertEqual(RawMovement.objects.get(id=f"grn:{saved.data['lines'][0]['id']}").quantity, Decimal('7'))
+        replay = self.client.post('/api/erp/goods-received-notes/', body, format='json')
+        self.assertEqual(replay.status_code, 201, replay.data)
+        self.assertEqual(replay.data['id'], saved.data['id'])
+        self.assertEqual(RawMovement.objects.filter(material=material).count(), 1)
+
+    def test_standalone_finished_goods_receipt_updates_finished_stock(self):
+        item = self.po['lines'][0]['stock_item']
+        body = {'request_id': str(uuid4()), 'purchase_order': None, 'supplier_name': 'Direct bag supplier',
+                'receipt_date': self.body['receipt_date'], 'lines': [{'stock_item': item, 'description': 'Direct bag receipt',
+                    'unit': 'ctn', 'quantity_ordered': '4', 'unit_price': '30', 'quantity_received': '4',
+                    'damaged_quantity': '1', 'missing_quantity': '0', 'remarks': ''}]}
+        saved = self.client.post('/api/erp/goods-received-notes/', body, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        stock = self.client.get('/api/erp/finished-stock/').data['receipts']
+        line = next(row for row in stock if row.get('goodsReceivedNoteId') == str(saved.data['id']))
+        self.assertEqual(line['productId'], item)
+        self.assertEqual(Decimal(str(line['quantity'])), Decimal('3'))
+
     def test_raw_material_grn_posts_accepted_stock_once_and_keeps_order_fx(self):
         from accounting.models import PostingEvent, StockValue
         from inventory.models import RawMaterial, RawMovement

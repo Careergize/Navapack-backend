@@ -1,6 +1,8 @@
 """Sales-tab order entry uses the AccountERP inventory order ledger."""
 from django.db import transaction, IntegrityError
 from django.db.models import Sum
+from decimal import Decimal
+from uuid import uuid5, NAMESPACE_URL
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from erp.operational_policy import authorize
@@ -79,3 +81,66 @@ class PurchaseOrders(SalesOrders):
         if not request.user.is_authenticated or not request.user.is_active or not request.user.has_perm(permission):
             raise PermissionDenied('Your account cannot perform this purchase order action.')
         require(company_id()==1,'Dashboard purchases belong to the original ERP company.')
+
+    @transaction.atomic
+    def _link_operational_purchase(self, order, user):
+        """Keep the GRN/inventory PO as a projection of the single AccountERP order."""
+        from erp.models import PurchaseOrder, PurchaseOrderLine, SharedEntry
+        from inventory.models import RawMaterial
+
+        source = order.product.source_reference
+        require(source.startswith('raw:'), 'AccountERP purchase orders must map to a raw material before they can be received.')
+        material = RawMaterial.objects.filter(pk=source.removeprefix('raw:')).first()
+        require(material is not None and material.unit == order.product.unit.name,
+                'The AccountERP item does not map to a current raw material with the same unit.')
+        rate = Decimal(1) if order.currency == 'UGX' else None
+        if order.currency == 'USD':
+            shared = SharedEntry.objects.filter(pk='exchange-rates').first()
+            entries = shared.content if shared and isinstance(shared.content, list) else []
+            candidates = [row for row in entries if row.get('currency') == 'USD'
+                          and row.get('targetCurrency', 'UGX') == 'UGX'
+                          and row.get('date', '') <= str(order.date)
+                          and Decimal(str(row.get('rate', 0))) > 0]
+            if candidates:
+                latest_date = max(row['date'] for row in candidates)
+                rate = Decimal(str([row for row in candidates if row['date'] == latest_date][-1]['rate']))
+        operational, created = PurchaseOrder.objects.get_or_create(
+            accounting_order=order,
+            defaults={
+                'request_id': uuid5(NAMESPACE_URL, f'navapack-accounting-purchase:{order.company_id}:{order.pk}'),
+                'number': f'ACC-{order.pk}', 'supplier_name': order.party.name,
+                'supplier_reference': order.number, 'supplier_contact': order.party.contact,
+                'order_date': order.date, 'delivery_date': order.required_date,
+                'currency': order.currency, 'exchange_rate_to_ugx': rate,
+                'status': 'awaiting_receipt', 'receipt_method': 'grn', 'created_by': user,
+            })
+        if created:
+            net_price = order.unit_price * (Decimal(1) - order.discount / Decimal(100))
+            PurchaseOrderLine.objects.create(
+                order=operational, description=material.name, unit=material.unit,
+                quantity=order.quantity, unit_price=net_price,
+                raw_material=material, stock_mode='raw')
+        return operational
+
+    @transaction.atomic
+    def post(self, request):
+        response = super().post(request)
+        order = StockOrder.objects.select_related('party', 'product__unit').get(pk=response.data['id'])
+        self._link_operational_purchase(order, request.user)
+        return response
+
+
+def sync_accounting_purchase_orders(user):
+    """Backfill AccountERP purchase orders created before the GRN link existed."""
+    if not user.is_authenticated or not user.has_perm('erp.add_purchaseorder') or not Book.objects.exists():
+        return
+    linker = PurchaseOrders()
+    for order in StockOrder.objects.filter(kind='purchase').select_related('party', 'product__unit').order_by('pk'):
+        if hasattr(order, 'operational_purchase_order'):
+            continue
+        try:
+            linker._link_operational_purchase(order, user)
+        except ValidationError:
+            # An invalid legacy item remains visible in the AccountERP order list,
+            # but it must not make the GRN order list unavailable.
+            continue

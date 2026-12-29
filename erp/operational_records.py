@@ -6,6 +6,7 @@ records are immutable except explicitly allowed state transitions.
 from copy import deepcopy
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -199,10 +200,12 @@ def external_movements():
     result = []
     for line in PurchaseOrderLine.objects.filter(stock_posted=True).select_related('order'):
         result.append({'id': f'purchase-line-{line.pk}', 'productId': line.stock_item_id, 'date': line.order.order_date.isoformat(), 'type': 'IN', 'quantity': float(line.quantity), 'unit': line.unit, 'batch': 'reference-stock'})
-    for line in GoodsReceivedLine.objects.filter(quantity_received__gt=0, purchase_line__stock_item__isnull=False).select_related('note', 'purchase_line'):
+    for line in GoodsReceivedLine.objects.filter(quantity_received__gt=0).filter(
+            Q(purchase_line__stock_item__isnull=False) | Q(purchase_line__isnull=True, stock_item__isnull=False)
+        ).select_related('note', 'purchase_line', 'stock_item'):
         amount = line.quantity_received - line.damaged_quantity
         if amount > 0:
-            result.append({'id': f'grn-line-{line.pk}', 'productId': line.purchase_line.stock_item_id, 'date': line.note.receipt_date.isoformat(), 'type': 'IN', 'quantity': float(amount), 'unit': line.purchase_line.unit, 'batch': 'reference-stock'})
+            result.append({'id': f'grn-line-{line.pk}', 'productId': line.purchase_line.stock_item_id if line.purchase_line_id else line.stock_item_id, 'date': line.note.receipt_date.isoformat(), 'type': 'IN', 'quantity': float(amount), 'unit': line.unit_snapshot, 'batch': 'reference-stock'})
     return result + wip_movements()
 
 

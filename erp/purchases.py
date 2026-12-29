@@ -179,6 +179,8 @@ class PurchaseOrderViewSet(DraftRecordViewSet):
         serializer.save(created_by=self.request.user)
 
     def list(self, request, *args, **kwargs):
+        from accounting.sales_orders import sync_accounting_purchase_orders
+        sync_accounting_purchase_orders(request.user)
         response = super().list(request, *args, **kwargs)
         response.data['can_create'] = request.user.has_perm('erp.add_purchaseorder')
         return response

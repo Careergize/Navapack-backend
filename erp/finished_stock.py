@@ -1,6 +1,7 @@
 import hashlib
 import json
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions, serializers
 from rest_framework.exceptions import PermissionDenied
@@ -88,13 +89,15 @@ class FinishedStockSnapshot(APIView):
         if not (request.user.has_perm('erp.view_finishedstockitem') or request.user.has_perm('erp.view_purchaseorder') or request.user.has_perm('erp.view_goodsreceivednote')):
             raise PermissionDenied('Your account does not have permission to view finished-goods stock.')
         lines = PurchaseOrderLine.objects.filter(stock_posted=True).select_related('order', 'stock_item')
-        grn_lines = GoodsReceivedLine.objects.filter(quantity_received__gt=0, purchase_line__stock_item__isnull=False).select_related('note', 'purchase_line__stock_item')
-        grn_receipts = [{'id': f'grn-line-{line.pk}', 'productId': line.purchase_line.stock_item_id,
+        grn_lines = GoodsReceivedLine.objects.filter(quantity_received__gt=0).filter(
+            Q(purchase_line__stock_item__isnull=False) | Q(purchase_line__isnull=True, stock_item__isnull=False)
+        ).select_related('note', 'purchase_line__stock_item', 'stock_item')
+        grn_receipts = [{'id': f'grn-line-{line.pk}', 'productId': line.purchase_line.stock_item_id if line.purchase_line_id else line.stock_item_id,
                          'date': line.note.receipt_date.isoformat(), 'type': 'IN',
-                         'quantity': float(line.quantity_received - line.damaged_quantity), 'unit': line.purchase_line.unit,
+                         'quantity': float(line.quantity_received - line.damaged_quantity), 'unit': line.unit_snapshot,
                          'reference': line.note.number, 'remarks': line.remarks, 'customer': line.note.supplier_name,
                          'batch': 'reference-stock', 'movementPurpose': 'receipt',
-                         'purchaseOrderId': str(line.note.purchase_order_id), 'goodsReceivedNoteId': str(line.note_id)}
+                         'purchaseOrderId': str(line.note.purchase_order_id) if line.note.purchase_order_id else '', 'goodsReceivedNoteId': str(line.note_id)}
                         for line in grn_lines if line.quantity_received > line.damaged_quantity]
         wip_receipts = wip_movements()
         return Response({'products': [item_data(item) for item in FinishedStockItem.objects.all()],

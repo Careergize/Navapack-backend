@@ -112,6 +112,7 @@ def purchase_number():
 
 
 class PurchaseOrder(Record):
+    accounting_order = models.OneToOneField('accounting.StockOrder', on_delete=models.PROTECT, null=True, blank=True, related_name='operational_purchase_order')
     # Inactive controls: receipt status and posting continue to use existing fields.
     control_version = models.PositiveBigIntegerField(null=True, blank=True, editable=False)
     approval_status = models.CharField(max_length=16, null=True, blank=True, editable=False,
@@ -233,7 +234,7 @@ class GoodsReceivedNote(Record):
                                           choices=[('Pending', 'Pending'), ('Verified', 'Verified'), ('Discrepancy', 'Discrepancy')])
     number = models.CharField(max_length=40, unique=True, default=grn_number, editable=False)
     request_id = models.UUIDField(unique=True, editable=False)
-    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, related_name='goods_received_notes')
+    purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.PROTECT, null=True, blank=True, related_name='goods_received_notes')
     receipt_date = models.DateField()
     supplier_name = models.CharField(max_length=200, editable=False)
     received_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT, editable=False)
@@ -245,7 +246,13 @@ class GoodsReceivedNote(Record):
 
 class GoodsReceivedLine(Record):
     note = models.ForeignKey(GoodsReceivedNote, on_delete=models.PROTECT, related_name='lines')
-    purchase_line = models.ForeignKey(PurchaseOrderLine, on_delete=models.PROTECT, related_name='goods_received_lines')
+    purchase_line = models.ForeignKey(PurchaseOrderLine, on_delete=models.PROTECT, null=True, blank=True, related_name='goods_received_lines')
+    stock_item = models.ForeignKey(FinishedStockItem, on_delete=models.PROTECT, null=True, blank=True, related_name='direct_grn_lines')
+    raw_material = models.ForeignKey('inventory.RawMaterial', on_delete=models.PROTECT, null=True, blank=True, related_name='direct_grn_lines')
+    description_snapshot = models.CharField(max_length=300, blank=True)
+    unit_snapshot = models.CharField(max_length=30, blank=True)
+    quantity_ordered_snapshot = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+    unit_price_snapshot = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     previously_received = models.DecimalField(max_digits=14, decimal_places=3, editable=False)
     quantity_received = models.DecimalField(max_digits=14, decimal_places=3, validators=[MinValueValidator(Decimal('0'))])
     damaged_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=0, validators=[MinValueValidator(Decimal('0'))])

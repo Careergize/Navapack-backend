@@ -3,6 +3,7 @@ from copy import deepcopy
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions, serializers, status
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -76,7 +77,7 @@ class FinishedStockCorrection(APIView):
                            stock_item_id=product, stock_posted=True).values_list('pk', 'order_id'))
         sources.extend((f'grn-line-{line_id}', f'grn:{note_id}:{line_id}')
                        for line_id, note_id in GoodsReceivedLine.objects.filter(
-                           purchase_line__stock_item_id=product).values_list('pk', 'note_id'))
+                           Q(purchase_line__stock_item_id=product) | Q(purchase_line__isnull=True, stock_item_id=product)).values_list('pk', 'note_id'))
         postings = PostingEvent.all_objects.filter(company_id=1, pk__in={source for _, source in sources}).in_bulk()
         results = {}
         for movement_id, source in sources:
