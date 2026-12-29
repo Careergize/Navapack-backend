@@ -57,11 +57,47 @@ class CatalogueIntegrationTests(TestCase):
         row=Consumable.objects.get(pk=item['id']); self.assertEqual(balance(row)['current_stock'],Decimal('8')); self.assertEqual(row.unit_cost,Decimal('3.25'))
         rejected,_=self.movement(item,'OUT',quantity='9'); self.assertEqual(rejected.status_code,400); self.assertEqual(balance(row)['current_stock'],8)
         self.assertEqual(self.client.get('/api/erp/consumables/history/').data['count'],3)
+        date = received.data['date']
+        report_url = '/api/erp/consumables/daily-movements/'
+        daily = self.client.get(report_url, {'date_from': date, 'date_to': date})
+        self.assertEqual(daily.status_code, 200, daily.data)
+        self.assertEqual([str(row['id']) for row in daily.data['items']], [str(item['id'])])
+        self.assertEqual(Decimal(daily.data['items'][0]['opening']), Decimal(10))
+        self.assertEqual(Decimal(daily.data['items'][0]['closing']), Decimal(8))
+        self.assertEqual({row['movement_type']: Decimal(row['quantity']) for row in daily.data['totals']},
+                         {'IN': Decimal(2), 'OUT': Decimal(4)})
+        self.assertEqual(self.client.get(report_url, {'date_from': '2000-01-01', 'date_to': date}).status_code, 400)
+        for url in ('/api/erp/consumables/history/', f"/api/erp/consumables/{item['id']}/movements/"):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url, {'date_to': '2000-01-01'}).data['count'], 0)
+                self.assertEqual(self.client.get(url, {'date_from': date, 'date_to': '2000-01-01'}).status_code, 400)
         self.assertEqual(self.client.get('/api/erp/consumables/history/?department=Production').data['count'],2)
         self.assertEqual(self.client.get('/api/erp/consumables/activity/?department=Production').data['count'],2)
         self.assertEqual(SpareStockMovement.objects.count(),0)
         self.assertEqual(before,(RawMovement.objects.count(),PostingEvent.objects.count(),JournalLine.objects.count()))
         self.assertFalse(SharedEntry.objects.filter(key='inventory-ledger').exists())
+    def test_daily_report_separates_selected_dates_and_month_boundaries(self):
+        from datetime import date
+
+        item, _ = self.create_without_opening()
+        for day, direction, qty, is_opening in (
+            (1, 'IN', '100', True), (3, 'IN', '20', False), (5, 'OUT', '5', False),
+            (9, 'IN', '10', False), (20, 'OUT', '2', False),
+        ):
+            ConsumableStockMovement.objects.create(item_id=item['id'], request_id=uuid4(), recorded_by=self.user,
+                date=date(2025, 5, day), movement_type=direction, quantity=qty, is_opening=is_opening, unit=item['unit'])
+        url = '/api/erp/consumables/daily-movements/'
+        result = self.client.get(url, {'date_from': '2025-05-05', 'date_to': '2025-05-09'})
+        self.assertEqual(result.status_code, 200, result.data)
+        row = result.data['items'][0]
+        self.assertTrue(result.data['month_closed'])
+        self.assertEqual([Decimal(row[key]) for key in ('opening', 'closing', 'month_opening', 'month_closing')],
+                         [Decimal(120), Decimal(125), Decimal(100), Decimal(123)])
+        self.assertEqual({(str(move['date']), move['movement_type']) for move in result.data['totals']},
+                         {('2025-05-05', 'OUT'), ('2025-05-09', 'IN')})
+        following = self.client.get(url, {'date_from': '2025-06-01', 'date_to': '2025-06-01'})
+        self.assertEqual(Decimal(following.data['items'][0]['opening']), Decimal(row['month_closing']))
+
     def test_unknown_and_explicit_zero_opening_and_unit_lock(self):
         item,_=self.create_without_opening()
         self.assertIsNone(item['stock']['current_stock'])
@@ -117,6 +153,11 @@ class CatalogueIntegrationTests(TestCase):
             self.assertEqual(self.client.get(f"/api/erp/spares/{item['id']}/stock/").data['current_stock'],'3.000000')
             self.assertEqual(self.client.patch(f"/api/erp/spares/{item['id']}/",{'description':'Edited'}).status_code,200)
             self.assertEqual(self.client.get(f"/api/erp/spares/{item['id']}/").data['code'],item['code'])
+            date = issued.data['date']
+            daily = self.client.get('/api/erp/spares/daily-movements/', {'date_from': date, 'date_to': date, 'category': category})
+            self.assertEqual(daily.status_code, 200, daily.data)
+            self.assertEqual([str(row['id']) for row in daily.data['items']], [str(item['id'])])
+            self.assertEqual([(row['movement_type'], Decimal(row['quantity'])) for row in daily.data['totals']], [('OUT', Decimal(2))])
         self.assertEqual(Consumable.objects.count(),0); self.assertEqual(ConsumableStockMovement.objects.count(),0); self.assertEqual(self.client.get('/api/erp/spares/activity/').status_code,200)
     def test_filters_summary_and_low_stock_are_all_matching_records(self):
         low,_=self.create(opening_stock='3');zero,_=self.create(opening_stock='0'); self.create(opening_stock='5')

@@ -60,15 +60,23 @@ def report_data(params):
         rows = [[m.date, item.name, item.get_category_display(), m.get_source_category_display() if m.source_category else 'Not recorded', m.movement_type, m.quantity, item.unit, m.reference, m.remarks, m.bag_count, m.kg_per_bag] for m, item in records]
     elif view == 'daily':
         days = [start + timedelta(days=index) for index in range(day_count)]
-        headers = ['Material / Grade', 'Unit', *(f'{day:%d/%m/%Y} {kind}' for day in days for kind in ('IN', 'OUT'))]
+        headers = ['Material / Grade', 'Unit', 'Opening Stock', *(f'{day:%d/%m/%Y} {kind}' for day in days for kind in ('IN', 'OUT')), 'Closing Stock']
         rows = []
         for item in items:
             totals = {}
+            earlier = Decimal(0)
             for movement in item.movements.all():
-                if start <= movement.date <= end:
+                if movement.date < start:
+                    earlier += movement.quantity if movement.movement_type == 'IN' else -movement.quantity
+                elif movement.date <= end:
                     key = (movement.date, movement.movement_type)
                     totals[key] = totals.get(key, Decimal(0)) + movement.quantity
-            rows.append([item.name, item.unit, *(totals.get((day, kind), Decimal(0)) for day in days for kind in ('IN', 'OUT'))])
+            opening = None if item.opening_stock is None or start < item.opening_date else item.opening_stock + earlier
+            closing = None if item.opening_stock is None or end < item.opening_date else item.opening_stock + earlier + sum(
+                (quantity if kind == 'IN' else -quantity for (_, kind), quantity in totals.items()), Decimal(0))
+            rows.append([item.name, item.unit, opening if opening is not None else 'Unknown',
+                         *(totals.get((day, kind), Decimal(0)) for day in days for kind in ('IN', 'OUT')),
+                         closing if closing is not None else 'Unknown'])
     else:
         headers = ['Material / Grade', 'Family', 'Opening date', 'Unit', 'Opening stock', 'Stock IN', 'Stock OUT', 'Closing stock' if start else 'Current stock', 'Status']
         rows = []

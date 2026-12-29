@@ -1,5 +1,9 @@
 import re
+from calendar import monthrange
+from collections import defaultdict
+from decimal import Decimal
 from django.db.models import Q, Case, When, IntegerField
+from django.utils import timezone
 from rest_framework import serializers, viewsets, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -19,6 +23,28 @@ def filter_columns(rows, search, fields):
         for field in fields:
             match |= Q(**{f'{field}__icontains': term})
         rows = rows.filter(match)
+    return rows
+
+
+class MovementRange(serializers.Serializer):
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        start, end = attrs.get('date_from'), attrs.get('date_to')
+        if start and end and end < start:
+            raise serializers.ValidationError('The end date must be on or after the start date.')
+        return attrs
+
+
+def filter_movement_range(rows, params):
+    data = MovementRange(data={key: params[key] for key in ('date_from', 'date_to') if params.get(key)})
+    data.is_valid(raise_exception=True)
+    start, end = data.validated_data.get('date_from'), data.validated_data.get('date_to')
+    if start:
+        rows = rows.filter(date__gte=start)
+    if end:
+        rows = rows.filter(date__lte=end)
     return rows
 
 
@@ -240,7 +266,8 @@ class RegisterViewSet(viewsets.ModelViewSet):
         serializer=self.movement_serializer()
         if request.method=='GET':
             self.require_history()
-            rows = search_movements(item.movements.select_related('item'), request.query_params.get('search', ''))
+            rows = filter_movement_range(item.movements.select_related('item'), request.query_params)
+            rows = search_movements(rows, request.query_params.get('search', ''))
             page=self.paginate_queryset(rows)
             return self.get_paginated_response(serializer(page,many=True).data)
         if not self.movement_permission('add'):raise PermissionDenied('Stock posting permission required.')
@@ -251,9 +278,48 @@ class RegisterViewSet(viewsets.ModelViewSet):
         self.require_history()
         rows=self.movement_model().objects.filter(item__in=self.get_queryset()).select_related('item')
         if request.query_params.get('department'):rows=rows.filter(department=request.query_params['department'])
+        rows = filter_movement_range(rows, request.query_params)
         rows = search_movements(rows, request.query_params.get('search', ''))
         page=self.paginate_queryset(rows)
         return self.get_paginated_response(self.movement_serializer()(page,many=True).data)
+
+    @action(detail=False, methods=['get'], url_path='daily-movements')
+    def daily_movements(self, request):
+        self.require_history()
+        dates = MovementRange(data=request.query_params)
+        dates.is_valid(raise_exception=True)
+        start, end = dates.validated_data.get('date_from'), dates.validated_data.get('date_to')
+        if not start or not end or (end - start).days >= 366:
+            raise serializers.ValidationError('Choose a date range of 1 to 366 days.')
+        items = list(self.get_queryset().values('id', 'code', 'name', 'category', 'unit'))
+        totals = defaultdict(Decimal)
+        month_start = start.replace(day=1)
+        month_end = end.replace(day=monthrange(end.year, end.month)[1])
+        month_closed = month_end < timezone.localdate()
+        boundaries = {'opening': (start, True), 'closing': (end, False), 'month_opening': (month_start, True)}
+        if month_closed:
+            boundaries['month_closing'] = (month_end, False)
+        balances = {key: defaultdict(Decimal) for key in boundaries}
+        known = {key: set() for key in boundaries}
+        moves = (self.movement_model().objects
+                 .filter(item__in=self.get_queryset().order_by(), date__lte=month_end if month_closed else end)
+                 .order_by().values_list('item_id', 'date', 'movement_type', 'quantity', 'is_opening'))
+        for item, date, direction, quantity, is_opening in moves.iterator():
+            signed = quantity if direction == 'IN' or is_opening else -quantity
+            if not is_opening and start <= date <= end:
+                totals[item, date, direction] += quantity
+            for key, (boundary, before_movements) in boundaries.items():
+                if date < boundary or (date == boundary and (is_opening or not before_movements)):
+                    balances[key][item] += signed
+                    if is_opening:
+                        known[key].add(item)
+        return Response({'month_closed': month_closed, 'items': [
+            {**item, **{key: str(balances[key][item['id']]) if item['id'] in known[key] else None for key in boundaries}}
+            for item in items
+        ], 'totals': [
+            {'item_id': item, 'date': date, 'movement_type': direction, 'quantity': str(quantity)}
+            for (item, date, direction), quantity in totals.items()
+        ]})
     @action(detail=False,methods=['get'])
     def activity(self,request):
         self.require_history()
