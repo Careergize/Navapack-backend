@@ -2,7 +2,7 @@
 import csv
 import json
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
 from xml.sax.saxutils import escape
@@ -16,7 +16,7 @@ from .views import require
 
 def report_data(params):
     view = params.get('view', 'levels')
-    if view not in ('levels', 'movements', 'report'):
+    if view not in ('levels', 'movements', 'report', 'daily'):
         raise serializers.ValidationError('Invalid raw material view.')
     direction = params.get('movement_type', 'all')
     if direction not in ('all', 'IN', 'OUT'):
@@ -37,12 +37,46 @@ def report_data(params):
             end = start.replace(day=monthrange(start.year, start.month)[1])
         except (ValueError, TypeError):
             raise serializers.ValidationError('Use YYYY-MM for the reporting month.')
+    if view == 'daily':
+        try:
+            start = date.fromisoformat(params.get('from', ''))
+            end = date.fromisoformat(params.get('to', ''))
+            day_count = (end - start).days + 1
+            if not 1 <= day_count <= 366:
+                raise ValueError()
+        except (TypeError, ValueError):
+            raise serializers.ValidationError('Choose a valid date range of up to 366 days.')
     items = RawMaterial.objects.filter(pk__in=ids).prefetch_related('movements').order_by('name', 'id')
     if view == 'movements':
         headers = ['Date', 'Material / Grade', 'Category', 'Source category', 'Type', 'Quantity', 'Unit', 'Reference', 'Remarks', 'Bags', 'kg per bag']
         records = [(m, item) for item in items for m in item.movements.all() if direction == 'all' or m.movement_type == direction]
+        if 'movement_ids' in params:
+            selected = params['movement_ids']
+            if not isinstance(selected, list) or any(not isinstance(value, str) for value in selected):
+                raise serializers.ValidationError('Invalid movement selection.')
+            selected = set(selected)
+            records = [(m, item) for m, item in records if m.pk in selected]
         records.sort(key=lambda pair: (pair[0].date, pair[0].pk), reverse=True)
         rows = [[m.date, item.name, item.get_category_display(), m.get_source_category_display() if m.source_category else 'Not recorded', m.movement_type, m.quantity, item.unit, m.reference, m.remarks, m.bag_count, m.kg_per_bag] for m, item in records]
+    elif view == 'daily':
+        days = [start + timedelta(days=index) for index in range(day_count)]
+        headers = ['Material / Grade', 'Unit', 'Opening Stock', *(f'{day:%d/%m/%Y} {kind}' for day in days for kind in ('IN', 'OUT')), 'Closing Stock']
+        rows = []
+        for item in items:
+            totals = {}
+            earlier = Decimal(0)
+            for movement in item.movements.all():
+                if movement.date < start:
+                    earlier += movement.quantity if movement.movement_type == 'IN' else -movement.quantity
+                elif movement.date <= end:
+                    key = (movement.date, movement.movement_type)
+                    totals[key] = totals.get(key, Decimal(0)) + movement.quantity
+            opening = None if item.opening_stock is None or start < item.opening_date else item.opening_stock + earlier
+            closing = None if item.opening_stock is None or end < item.opening_date else item.opening_stock + earlier + sum(
+                (quantity if kind == 'IN' else -quantity for (_, kind), quantity in totals.items()), Decimal(0))
+            rows.append([item.name, item.unit, opening if opening is not None else 'Unknown',
+                         *(totals.get((day, kind), Decimal(0)) for day in days for kind in ('IN', 'OUT')),
+                         closing if closing is not None else 'Unknown'])
     else:
         headers = ['Material / Grade', 'Family', 'Opening date', 'Unit', 'Opening stock', 'Stock IN', 'Stock OUT', 'Closing stock' if start else 'Current stock', 'Status']
         rows = []
@@ -57,7 +91,7 @@ def report_data(params):
             closing = None if opening is None else opening + incoming - outgoing
             status = 'Not recorded' if closing is None else 'Negative balance' if closing < 0 else 'Out of stock' if closing == 0 else 'Below minimum' if item.min_level is not None and closing < item.min_level else 'Stock in Hand'
             rows.append([item.name, item.family, item.opening_date, item.unit, opening, incoming, outgoing, closing, status])
-    title = 'Raw Materials - ' + {'levels': 'Stock Levels', 'movements': 'Movements', 'report': 'Monthly Report'}[view]
+    title = 'Raw Materials - ' + {'levels': 'Stock Levels', 'movements': 'Movements', 'report': 'Monthly Report', 'daily': 'Daily Movements'}[view]
     period = f'Period: {start:%d/%m/%Y} to {end:%d/%m/%Y}' if start else f'All recorded dates. Exported: {timezone.localdate():%d/%m/%Y}'
     return title, period, headers, rows
 
@@ -156,15 +190,23 @@ class RawInventoryExport(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
+        return self.export(request, request.query_params)
+
+    def post(self, request):
+        return self.export(request, request.data)
+
+    def export(self, request, params):
         require(request.user, 'view_rawmaterial')
         require(request.user, 'view_rawmovement')
-        export = request.query_params.get('export')
+        export = params.get('export')
         if export not in ('xlsx', 'csv', 'pdf'):
             raise serializers.ValidationError('Choose xlsx, csv or pdf.')
-        data = report_data(request.query_params)
+        if params.get('view') == 'daily' and export == 'pdf':
+            raise serializers.ValidationError('Choose Excel or CSV for the daily report.')
+        data = report_data(params)
         payload = {'xlsx': excel_bytes, 'csv': csv_bytes, 'pdf': pdf_bytes}[export](data)
         content_type = {'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'csv': 'text/csv; charset=utf-8', 'pdf': 'application/pdf'}[export]
         response = HttpResponse(payload, content_type=content_type)
-        suffix = request.query_params.get('month', '') if request.query_params.get('view') == 'report' else timezone.localdate().isoformat()
-        response['Content-Disposition'] = f'attachment; filename="raw-materials-{request.query_params.get("view", "levels")}-{suffix}.{export}"'
+        suffix = params.get('month', '') if params.get('view') == 'report' else timezone.localdate().isoformat()
+        response['Content-Disposition'] = f'attachment; filename="raw-materials-{params.get("view", "levels")}-{suffix}.{export}"'
         return response

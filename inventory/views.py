@@ -25,7 +25,8 @@ def movement_data(m):
     return {'id': m.pk, 'materialId': m.material_id, 'materialName': m.material.name, 'category': m.material.category,
             'unit': m.material.unit, 'date': m.date.isoformat(), 'movementType': m.movement_type, 'quantity': float(m.quantity),
             'reference': m.reference, 'remarks': m.remarks, 'sourceCategory': m.source_category, 'bagCount': m.bag_count,
-            'kgPerBag': str(m.kg_per_bag) if m.kg_per_bag is not None else None}
+            'kgPerBag': str(m.kg_per_bag) if m.kg_per_bag is not None else None,
+            'costingId': m.costing_snapshot['row']['id'] if m.costing_snapshot else None}
 
 
 def plan_data(p):
@@ -47,7 +48,42 @@ class InventorySnapshot(APIView):
                          'movements': [movement_data(m) for m in RawMovement.objects.select_related('material')],
                          'plans': [plan_data(p) for p in ProcurementPlan.objects.select_related('material').prefetch_related('expected_deliveries')] if request.user.has_perm('inventory.view_procurementplan') else [],
                          'canPost': request.user.has_perm('inventory.add_rawmovement'),
+                         'canCreateMaterial': request.user.has_perm('inventory.add_rawmaterial'),
                          'canPlan': request.user.has_perm('inventory.change_procurementplan')})
+
+    def post(self, request):
+        require(request.user, 'add_rawmaterial')
+        serializer = RawMaterialInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = dict(serializer.validated_data)
+        key = f"raw-{values.pop('requestId')}"
+        with transaction.atomic():
+            previous = RawMaterial.objects.filter(pk=key).first()
+            if previous:
+                if any(getattr(previous, field) != value for field, value in values.items()):
+                    raise serializers.ValidationError('This creation request was already saved with different details.')
+                return Response(material_data(previous))
+            if RawMaterial.objects.filter(name__iexact=values['name'], family__iexact=values['family'],
+                                          category=values['category'], unit__iexact=values['unit']).exists():
+                raise serializers.ValidationError('This raw material already exists. Select it by name and family.')
+            material, created = RawMaterial.objects.get_or_create(pk=key, defaults={**values, 'opening_stock': Decimal(0)})
+            if not created and any(getattr(material, field) != value for field, value in values.items()):
+                raise serializers.ValidationError('This creation request was already saved with different details.')
+            return Response(material_data(material), status=201 if created else 200)
+
+
+class RawMaterialInput(serializers.Serializer):
+    requestId = serializers.UUIDField()
+    name = serializers.CharField(max_length=250)
+    family = serializers.CharField(max_length=200)
+    category = serializers.ChoiceField(choices=RawMaterial._meta.get_field('category').choices)
+    unit = serializers.CharField(max_length=30)
+    opening_date = serializers.DateField()
+
+    def validate_opening_date(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError('Opening date cannot be in the future.')
+        return value
 
 
 class ProcurementSnapshot(APIView):
@@ -69,6 +105,7 @@ class MovementInput(serializers.Serializer):
     bagCount = serializers.IntegerField(min_value=1, max_value=2147483647, required=False, allow_null=True)
     kgPerBag = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=Decimal('0.000001'), required=False, allow_null=True)
     sourceCategory = serializers.ChoiceField(choices=['LOCAL', 'IMPORTED'], required=False, allow_null=True)
+    costingId = serializers.CharField(max_length=100, required=False)
     id = serializers.UUIDField()
     materialId = serializers.CharField(max_length=100)
     unit = serializers.CharField(max_length=30)
@@ -108,7 +145,8 @@ class RawMovementCreate(APIView):
                 raise serializers.ValidationError({'sourceCategory': 'Source category applies only to Stock IN.'})
             previous = RawMovement.objects.filter(pk=str(v['id'])).first()
             if previous:
-                if any(getattr(previous, k) != value for k, value in fields.items()):
+                saved_costing_id = previous.costing_snapshot['row']['id'] if previous.costing_snapshot else None
+                if saved_costing_id != v.get('costingId') or any(getattr(previous, k) != value for k, value in fields.items()):
                     return Response({'detail': 'This request ID was already used for another entry.'}, status=409)
                 return Response(movement_data(previous))
             if v['movementType'] == 'OUT':
@@ -118,6 +156,24 @@ class RawMovementCreate(APIView):
                 available = material.opening_stock + totals.get('IN', 0) - totals.get('OUT', 0)
                 if v['quantity'] > available:
                     raise serializers.ValidationError('Consumption exceeds the remaining stock. Reload the store before retrying.')
+            if costing_id := v.get('costingId'):
+                from erp.models import SharedEntry
+                from erp.shared_entries import SCOPES, permitted
+                keys = {'IMPORTED': ('import-prices', 'import-price-settings'), 'LOCAL': ('rm-prices', 'rm-price-settings')}
+                if v['movementType'] != 'IN' or fields['source_category'] not in keys:
+                    raise serializers.ValidationError('Choose a matching costing source for Stock IN.')
+                key, defaults_key = keys[fields['source_category']]
+                if not permitted(request.user, SCOPES[key][0]):
+                    raise PermissionDenied('Your account cannot use these costing records.')
+                records = SharedEntry.objects.in_bulk([key, defaults_key])
+                materials = records[key].content if key in records else []
+                row = next((row for row in materials if row['id'] == costing_id), None)
+                if row is None:
+                    raise serializers.ValidationError('This costing record is unavailable for the selected source.')
+                fields['costing_snapshot'] = {
+                    'row': row,
+                    'legacySettings': records[defaults_key].content if defaults_key in records else None,
+                }
             movement = RawMovement.objects.create(id=str(v['id']), created_by=request.user, **fields)
             return Response(movement_data(movement), status=201)
 

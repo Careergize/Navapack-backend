@@ -19,6 +19,21 @@ class InventoryTests(APITestCase):
         self.plan = {'expected_version': 0, 'monthly': 78, 'days': 26, 'lead': 75, 'comment': 'Saved plan',
                      'deliveries': [{'id': str(uuid4()), 'supplier': 'Supplier', 'date': timezone.localdate().isoformat(), 'quantity': 25}]}
 
+    def test_create_raw_material_returns_saved_item_without_a_receipt(self):
+        payload = {'requestId': str(uuid4()), 'name': 'New Grade', 'family': 'HDPE', 'category': 'virgin',
+                   'unit': 'kg', 'opening_date': timezone.localdate().isoformat()}
+        url = '/api/erp/raw-inventory/'
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        item_id = response.data['id']
+        self.assertEqual(response.data['openingStock'], 0)
+        self.assertEqual(self.client.post(url, payload, format='json').data['id'], item_id)
+        self.assertEqual(self.client.post(url, {**payload, 'unit': 'litre'}, format='json').status_code, 400)
+        self.assertFalse(RawMovement.objects.filter(material_id=item_id).exists())
+        receipt = {**self.entry, 'materialId': item_id, 'movementType': 'IN'}
+        self.assertEqual(self.client.post(url + 'movements/', receipt, format='json').status_code, 201)
+        self.assertEqual(RawMovement.objects.get(material_id=item_id).quantity, 3)
+
     def test_receipt_source_category_persists_and_retries_are_checked(self):
         for source in ['LOCAL', 'IMPORTED']:
             entry = {**self.entry, 'id': str(uuid4()), 'movementType': 'IN', 'sourceCategory': source}
@@ -34,6 +49,24 @@ class InventoryTests(APITestCase):
         invalid = {**self.entry, 'id': str(uuid4()), 'movementType': 'IN', 'sourceCategory': 'OTHER'}
         self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', invalid, format='json').status_code, 400)
         self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', {**self.entry, 'sourceCategory': 'LOCAL'}, format='json').status_code, 400)
+
+    def test_receipt_retains_costing_snapshot_on_replay(self):
+        from erp.models import SharedEntry
+
+        costing = SharedEntry.objects.create(key='rm-prices', updated_by=self.user, content=[
+            {'id': 'cost-1', 'label': 'Exact Grade', 'bagPrice': 750, 'bagWeight': 25,
+             'vatPercent': None, 'ledtUgxPerKg': None},
+        ])
+        entry = {**self.entry, 'movementType': 'IN', 'sourceCategory': 'LOCAL', 'costingId': 'cost-1'}
+        response = self.client.post('/api/erp/raw-inventory/movements/', entry, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['costingId'], 'cost-1')
+        costing.content[0]['bagPrice'] = 900
+        costing.save()
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', entry, format='json').status_code, 200)
+        self.assertEqual(RawMovement.objects.get(pk=entry['id']).costing_snapshot['row']['bagPrice'], 750)
+        mismatch = {**entry, 'id': str(uuid4()), 'sourceCategory': 'IMPORTED'}
+        self.assertEqual(self.client.post('/api/erp/raw-inventory/movements/', mismatch, format='json').status_code, 400)
 
     def test_bag_receipt_posts_kilograms_and_preserves_packaging(self):
         entry = {**self.entry, 'movementType': 'IN', 'quantity': 250, 'bagCount': 10, 'kgPerBag': '25'}

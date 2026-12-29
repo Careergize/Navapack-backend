@@ -1,14 +1,17 @@
 from io import BytesIO
+from pathlib import Path
 from xml.sax.saxutils import escape
 
+from django.conf import settings
 from django.utils import timezone
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from navapackbackend.date_display import display_date
+from quotations.from_order import COMPANY
 
 
 def job_pdf(job):
@@ -17,7 +20,35 @@ def job_pdf(job):
     pdf = SimpleDocTemplate(stream, pagesize=A4, leftMargin=16*mm, rightMargin=16*mm,
                             topMargin=16*mm, bottomMargin=17*mm, title=reference)
     styles = getSampleStyleSheet()
-    content = [Paragraph('Maintenance job sheet', styles['Title'])]
+    navy = colors.HexColor('#142344')
+    styles['Heading2'].textColor = navy
+    header = Table([[Paragraph('Machine Preventives / Maintenance Job Sheet', styles['Heading2'])]], colWidths=[177*mm])
+    header.setStyle(TableStyle([('BOX', (0, 0), (-1, -1), .5, navy), ('ALIGN', (0, 0), (-1, -1), 'CENTER')]))
+    company = []
+    logo = Path(settings.QUOTATION_LOGO_PATH)
+    if logo.is_file():
+        image = Image(str(logo))
+        image.drawHeight = image.imageHeight * (42*mm / image.imageWidth)
+        image.drawWidth = 42*mm
+        company.append(image)
+    company += [
+        Paragraph(escape(COMPANY['tradingName']), styles['Heading2']),
+        Paragraph(escape(COMPANY['legalName']), styles['BodyText']),
+        Paragraph(escape(COMPANY['address']).replace('\n', '<br/>'), styles['BodyText']),
+        Paragraph(escape(f"{COMPANY['telephone']} ? {COMPANY['email']}"), styles['BodyText']),
+        Paragraph(escape(f"TIN: {COMPANY['tin']}"), styles['BodyText']),
+    ]
+    metadata = [
+        Paragraph('Maintenance Job Sheet', styles['Heading2']),
+        Paragraph(reference, styles['BodyText']),
+        Paragraph('Issued: ' + display_date(timezone.localdate(job.issued_at)), styles['BodyText']),
+        Paragraph('Status: ' + ('Completed' if job.completed_at else 'Issued'), styles['BodyText']),
+    ]
+    identity = Table([[company, metadata]], colWidths=[112*mm, 65*mm])
+    identity.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                                 ('LINEBELOW', (0, 0), (-1, -1), .6, navy),
+                                 ('BOTTOMPADDING', (0, 0), (-1, -1), 10)]))
+    content = [header, Spacer(1, 5*mm), identity, Spacer(1, 5*mm)]
 
     def table(headers, rows, widths):
         cells = [[Paragraph(escape(str(value)).replace('\n', '<br/>'), styles['BodyText'])
@@ -31,9 +62,8 @@ def job_pdf(job):
         content.extend([grid, Spacer(1, 5*mm)])
 
     info = job.machine_snapshot
-    table(['Job sheet', 'Work type', 'Issued', 'Status'],
-          [[reference, job.work_type, display_date(timezone.localdate(job.issued_at)),
-            'Completed' if job.completed_at else 'Issued']], [37, 57, 43, 40])
+    content.append(Paragraph('Work type: ' + escape(job.work_type), styles['BodyText']))
+    content.append(Spacer(1, 3*mm))
     table(['Machine', 'Type', 'Department', 'Assigned to'],
           [[info['name'], info['type'], info['department'], job.assigned_to]], [47, 36, 44, 50])
     table(['Work to perform', 'Done', 'Findings / work performed'],

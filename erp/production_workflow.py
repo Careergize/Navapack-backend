@@ -137,6 +137,8 @@ def validate_existing_manufacturing_item(item, *, production_for_stock=False):
     balance += sum((line.quantity for line in PurchaseOrderLine.objects.filter(stock_item=product, stock_posted=True)), Decimal(0))
     balance += sum((line.quantity_received - line.damaged_quantity for line in GoodsReceivedLine.objects.filter(purchase_line__stock_item=product)), Decimal(0))
     from .operational_records import shared, quantity
+    from .finished_stock import wip_movements
+    balance += sum((quantity(row['quantity']) for row in wip_movements() if row['productId'] == product.pk), Decimal(0))
     balance += sum((quantity(row['quantity']) * (1 if row['type'] == 'IN' else -1) for row in shared('inventory-ledger', {'movements': []})['movements'] if str(row['productId']) == str(product.pk)), Decimal(0))
     if balance != 0:
         fail('Existing items can be manufactured only when available stock is zero. Use existing stock for this item.')

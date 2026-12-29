@@ -21,6 +21,7 @@ COMMERCIAL = {'admin', 'receptionist', 'accounts', 'production_manager', 'projec
 ALL = MANAGEMENT | QC | {'receptionist', 'store_keeper', 'production_operator', 'recycling_operator'}
 # (read roles, write roles, root content type)
 SCOPES = {
+    'work-in-progress': ({'admin'}, {'admin'}, list),
     'labour-job-entries': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'inhouse-waste-entries': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'inhouse-waste-items': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
@@ -167,13 +168,23 @@ def validate_content(key, content, previous, user):
             value = row.get(field)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (positive and value == 0):
                 raise serializers.ValidationError(f'Enter a valid {field}.')
-        if key == 'import-price-settings':
+        def import_inputs(settings):
+            if not isinstance(settings, dict):
+                raise serializers.ValidationError('Enter valid import settings.')
             for field in ('exchangeRate', 'bagWeight', 'transportWeightKg'):
-                number(content, field, positive=True)
-            for field in ('iflPercent', 'exciseUsdPerMT', 'transportUsd', 'offloadingUgxPerBag'):
-                number(content, field)
-            if content.get('bagPriceBasis') not in ('landed', 'cfr'):
+                number(settings, field, positive=True)
+            for field in ('exciseUsdPerMT', 'transportUsd', 'offloadingUgxPerBag'):
+                number(settings, field)
+            for field in ('iflPercent', 'ledtUgxPerKg', 'vatPercent'):
+                if settings.get(field) is not None:
+                    number(settings, field)
+            if settings.get('bagPriceBasis') not in ('landed', 'cfr'):
                 raise serializers.ValidationError('Select a bag price basis.')
+        if key == 'import-price-settings':
+            import_inputs(content)
+            stored = SharedEntry.objects.filter(pk='import-prices').first()
+            if previous != content and stored and any('settings' not in row for row in stored.content):
+                raise serializers.ValidationError('Legacy import prices use these saved settings. Enter settings on individual rows.')
         else:
             ids = set()
             for row in content:
@@ -184,8 +195,13 @@ def validate_content(key, content, previous, user):
                     raise serializers.ValidationError('Enter an item description.')
                 number(row, 'quantityMT', positive=True)
                 number(row, 'usdPerMT')
+                if 'settings' in row:
+                    import_inputs(row['settings'])
     if key == 'rm-price-settings':
         import math
+        stored = SharedEntry.objects.filter(pk='rm-prices').first()
+        if previous != content and stored and any('bagWeight' not in row for row in stored.content):
+            raise serializers.ValidationError('Legacy local prices use this saved bag weight. Enter the weight on individual rows.')
         value = content.get('bagWeight')
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise serializers.ValidationError('Enter a bag weight greater than zero.')
@@ -202,6 +218,38 @@ def validate_content(key, content, previous, user):
                 value = row.get(field)
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (field == 'bagWeight' and value == 0):
                     raise serializers.ValidationError('Enter a nonnegative bag price and a positive bag weight.')
+            for field in ('vatPercent', 'ledtUgxPerKg'):
+                value = row.get(field)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0):
+                    raise serializers.ValidationError(f'Enter a nonnegative {field} or leave it blank.')
+
+    if key == 'work-in-progress':
+        from .models import FinishedStockItem
+        from .operational_records import dated, quantity, require, rows
+        entries = rows(content)
+        old_entries = rows(previous or [])
+        require(set(old_entries) <= set(entries), 'Retain existing work in progress records.')
+        for entry in entries.values():
+            old = old_entries.get(entry['id'], {})
+            transfers = old.get('transfers', [])
+            require(entry.get('transfers', []) == transfers, 'Use the WIP transfer action to post completed stock.')
+            if transfers:
+                require(all(entry.get(field) == old.get(field) for field in ('finishedProductId', 'unit', 'quantity')),
+                        'The product, unit and batch quantity are locked after a transfer.')
+            require(all(isinstance(entry.get(field), str) and 0 < len(entry[field].strip()) <= 200
+                        for field in ('id', 'code', 'stage', 'unit')), 'Enter a product code, stage and unit.')
+            require(all(isinstance(entry.get(field, ''), str) and len(entry.get(field, '')) <= limit
+                        for field, limit in (('size', 200), ('customer', 200), ('grade', 200), ('finish', 200),
+                                             ('remarks', 2000), ('finishedProductId', 200))),
+                    'Enter valid work in progress details.')
+            require(entry.get('group') in ('Virgin', 'Reprocessed'), 'Select a material group.')
+            dated(entry.get('date'))
+            for field in ('quantity', 'cop'):
+                if entry.get(field, '') != '':
+                    quantity(entry[field])
+            product = entry.get('finishedProductId')
+            require(not product or FinishedStockItem.objects.filter(pk=product).exists(),
+                    'Select an existing Finished Goods variant.')
     if key == 'master-departments':
         from .machine_departments import validate_departments
         validate_departments(content, previous)

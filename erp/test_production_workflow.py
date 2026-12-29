@@ -27,7 +27,7 @@ class ProductionWorkflowTests(TestCase):
         self.assertEqual(result.status_code, 201, result.data)
         self.model = result.data
         self.body = {'creationKey': str(uuid4()), 'customerName': 'Workflow customer', 'marketingPersonName': 'Sales person',
-                     'customerType': 'B2B', 'currency': 'USD', 'taxRate': 18, 'date': timezone.localdate().isoformat(), 'allocateJobCard': True,
+                     'customerType': 'B2B', 'currency': 'USD', 'taxRate': 0, 'date': timezone.localdate().isoformat(), 'allocateJobCard': True,
                      'items': [{'id': str(uuid4()), 'itemName': 'Custom bag', 'quantity': 20, 'unit': 'ctn', 'unitPrice': 2,
                                 'fulfillmentSource': 'manufacturing', 'modelId': self.model['id'], 'modelRevision': 1,
                                 'requiredDate': (timezone.localdate() + timedelta(days=5)).isoformat()}]}
@@ -502,6 +502,7 @@ class ProductionWorkflowTests(TestCase):
         body = deepcopy(self.body)
         body['customerId'] = f'db:{customer.pk}'
         body['customerName'] = customer.name
+        body['taxRate'] = 18
         response = self.client.post('/api/erp/production-workflow/orders/', body, format='json')
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data['status'], 'Draft')

@@ -128,6 +128,7 @@ class PurchaseOrder(Record):
     delivery_date = models.DateField(null=True, blank=True)
     delivery_address = models.TextField(blank=True)
     currency = models.CharField(max_length=3)
+    exchange_rate_to_ugx = models.DecimalField(max_digits=24, decimal_places=10, null=True, blank=True)
     payment_terms = models.CharField(max_length=300, blank=True)
     notes = models.TextField(blank=True)
     status = models.CharField(max_length=20, default='draft', editable=False)
@@ -165,7 +166,8 @@ class PurchaseOrderLine(Record):
     quantity = models.DecimalField(max_digits=14, decimal_places=3, validators=[MinValueValidator(Decimal('0.001'))])
     unit_price = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal('0'))])
     stock_item = models.ForeignKey(FinishedStockItem, on_delete=models.PROTECT, null=True, blank=True, related_name='purchase_lines')
-    stock_mode = models.CharField(max_length=10, default='legacy', choices=[('legacy', 'Legacy entry'), ('existing', 'From stock'), ('manual', 'Manual entry')])
+    raw_material = models.ForeignKey('inventory.RawMaterial', on_delete=models.PROTECT, null=True, blank=True, related_name='purchase_lines')
+    stock_mode = models.CharField(max_length=10, default='legacy', choices=[('legacy', 'Legacy entry'), ('existing', 'From stock'), ('manual', 'Manual entry'), ('raw', 'Raw material')])
     stock_details = models.JSONField(default=dict)
     stock_posted = models.BooleanField(default=False, editable=False)
 
@@ -238,6 +240,7 @@ class GoodsReceivedNote(Record):
     receiver_name = models.CharField(max_length=200, editable=False)
     authorized_person = models.CharField(max_length=200, blank=True)
     notes = models.TextField(blank=True)
+    print_snapshot = models.JSONField(default=dict, blank=True)
 
 
 class GoodsReceivedLine(Record):

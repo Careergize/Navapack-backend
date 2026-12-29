@@ -136,6 +136,32 @@ class SharedEntryTests(APITestCase):
         entries = self.client.get('/api/erp/shared-entries/').data['entries']
         self.assertEqual(next(row for row in entries if row['key'] == 'costing-mixing')['content'], [first, second])
 
+    def test_wip_revisions_require_admin_and_retain_prior_stage(self):
+        row = {'id': 'wip-test', 'code': 'WIP-100', 'date': '2025-05-05', 'group': 'Virgin',
+               'unit': 'kg', 'stage': 'Extrusion', 'quantity': '', 'cop': ''}
+        self.assertEqual(self.save('work-in-progress', [row]).status_code, 200)
+        self.assertEqual(self.save('work-in-progress', [{**row, 'stage': 'Printing'}], version=1).status_code, 200)
+        original = EntryRevision.objects.get(entry_id='work-in-progress', version=1)
+        self.assertEqual(original.content[0]['stage'], 'Extrusion')
+        self.client.force_authenticate(self.store)
+        self.assertEqual(self.save('work-in-progress', [row], version=2).status_code, 403)
+
+    def test_import_row_retains_independent_settings_with_nullable_charges(self):
+        defaults = {'exchangeRate': 4600, 'bagWeight': 25, 'iflPercent': 2.5, 'exciseUsdPerMT': 70,
+                    'transportUsd': 3900, 'transportWeightKg': 25500, 'offloadingUgxPerBag': 200,
+                    'bagPriceBasis': 'landed'}
+        self.assertEqual(self.save('import-price-settings', defaults).status_code, 200)
+        base = {'description': 'Test Grade', 'quantityMT': 25, 'usdPerMT': 1200}
+        prior = {**base, 'id': 'prior'}
+        current = {**base, 'id': 'current', 'settings': {**defaults, 'exchangeRate': 4700,
+                   'iflPercent': None, 'vatPercent': None, 'ledtUgxPerKg': None}}
+        self.assertEqual(self.save('import-prices', [prior, current]).status_code, 200)
+        result = self.save('import-price-settings', {**defaults, 'exchangeRate': 5000}, version=1)
+        self.assertEqual(result.status_code, 400, result.data)
+        stored = SharedEntry.objects.get(pk='import-prices')
+        self.assertEqual(stored.content, [prior, current])
+        self.assertEqual(SharedEntry.objects.get(pk='import-price-settings').content, defaults)
+
     def test_import_prices_settings_and_permissions(self):
         self.client.force_authenticate(self.accounts)
         settings = {'exchangeRate': 4600, 'bagWeight': 25, 'iflPercent': 2.5, 'exciseUsdPerMT': 70, 'transportUsd': 3900, 'transportWeightKg': 25500, 'offloadingUgxPerBag': 200, 'bagPriceBasis': 'landed'}

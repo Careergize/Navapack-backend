@@ -102,15 +102,21 @@ def shared_saved(key, content, previous, user):
 
 
 def purchase_received(order, user, note=None):
-    if not Book.objects.exists(): return
+    book = Book.objects.first()
+    if not book: return
     rows=note.lines.select_related('purchase_line','purchase_line__stock_item') if note else order.lines.select_related('stock_item').all()
     for row in rows:
         line=row.purchase_line if note else row
-        if not line.stock_item_id: continue
+        if not (line.stock_item_id or line.raw_material_id): continue
         qty=row.quantity_received-row.damaged_quantity if note else line.quantity
         if qty <= 0: continue
         source=f'grn:{note.pk}:{row.pk}' if note else f'purchase-receipt:{order.pk}:{line.pk}'
+        item = f'raw:{line.raw_material_id}' if line.raw_material_id else f'finished:{line.stock_item_id}'
+        value, currency = qty * line.unit_price, order.currency
+        if currency != book.currency and book.currency == 'UGX' and order.exchange_rate_to_ugx:
+            value *= order.exchange_rate_to_ugx
+            currency = book.currency
         payload={'kind':'stock-receipt','number':f'VAL-{source}','date':str(note.receipt_date if note else order.order_date),
-            'item':'finished:'+str(line.stock_item_id),'unit':line.unit,'quantity':str(qty),
-            'value':str(money(qty*line.unit_price)),'contra':'2300','currency':order.currency}
+            'item':item,'unit':line.unit,'quantity':str(qty),
+            'value':str(money(value)),'contra':'2300','currency':currency}
         enqueue(source,payload,user)

@@ -195,14 +195,15 @@ def validate_quality(content, previous, user):
 
 
 def external_movements():
+    from .finished_stock import wip_movements
     result = []
     for line in PurchaseOrderLine.objects.filter(stock_posted=True).select_related('order'):
         result.append({'id': f'purchase-line-{line.pk}', 'productId': line.stock_item_id, 'date': line.order.order_date.isoformat(), 'type': 'IN', 'quantity': float(line.quantity), 'unit': line.unit, 'batch': 'reference-stock'})
-    for line in GoodsReceivedLine.objects.filter(quantity_received__gt=0).select_related('note', 'purchase_line'):
+    for line in GoodsReceivedLine.objects.filter(quantity_received__gt=0, purchase_line__stock_item__isnull=False).select_related('note', 'purchase_line'):
         amount = line.quantity_received - line.damaged_quantity
         if amount > 0:
             result.append({'id': f'grn-line-{line.pk}', 'productId': line.purchase_line.stock_item_id, 'date': line.note.receipt_date.isoformat(), 'type': 'IN', 'quantity': float(amount), 'unit': line.purchase_line.unit, 'batch': 'reference-stock'})
-    return result
+    return result + wip_movements()
 
 
 def order_line(order_id, item_id):
@@ -295,8 +296,13 @@ def validate_ledger(content, previous, user):
         require(quantity(allocation['dispatched']) == dispatched and dispatched <= amount, 'Allocation totals must reconcile to confirmed dispatches.')
         committed = sum((quantity(a['dispatched'] if a.get('released') else a['quantity']) for a in allocations.values() if a['orderId'] == allocation['orderId'] and a['itemId'] == line['id']), Decimal(0))
         require(committed <= quantity(line['quantity']), 'Allocations exceed the order quantity.')
+    product_ids = {str(m['productId']) for m in movements.values()} | {str(a['productId']) for a in allocations.values()}
+    validate_stock_balances(movements, allocations, products, product_ids)
+
+
+def validate_stock_balances(movements, allocations, products, product_ids):
     combined = list(movements.values()) + external_movements()
-    for product_id in {str(m['productId']) for m in movements.values()} | {str(a['productId']) for a in allocations.values()}:
+    for product_id in product_ids:
         product = products.get(product_id); require(product is not None, 'Unknown finished product.')
         selected = [m for m in combined if str(m['productId']) == product_id]
         if product.opening_stock is None:
