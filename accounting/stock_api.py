@@ -50,15 +50,22 @@ class StockWorkspace(AccountingAPIView):
     def get(self,request):
         access(request.user)
         as_of=day(request.query_params.get('asOf')) if request.query_params.get('asOf') else __import__('datetime').date.today()
-        masters=list(StockMaster.objects.values('id','kind','name','parent_id','job_worker'))
+        masters=list(StockMaster.objects.values('id','kind','name','alias','formal_name','parent_id','job_worker'))
         products=[];summary=[];ageing=[];batches=defaultdict(lambda:[ZERO,ZERO]);moves=[]
         snapshots={}
+        openings={e.product_id:e for e in StockEntry.objects.filter(kind='opening')}
+        moved_products=set(StockEntry.objects.values_list('product_id',flat=True).distinct())
         for p in StockProduct.objects.select_related('unit','group','category'):
             latest=StockEntry.objects.filter(product=p,date__lte=as_of).order_by('-date','-pk').first()
             snapshots[p.pk]=latest.snapshot if latest else []
             qty=sum((Decimal(r['quantity']) for r in snapshots[p.pk]),ZERO)
             value=sum((Decimal(r['value']) for r in snapshots[p.pk]),ZERO)
+            opening=openings.get(p.pk)
             products.append({'id':p.pk,'sku':p.sku,'name':p.name,'unitId':p.unit_id,'groupId':p.group_id,'categoryId':p.category_id,'sourceReference':p.source_reference,'unit':p.unit.name,'group':p.group.name if p.group else '', 'category':p.category.name if p.category else '', 'valuation':p.valuation,'reorder':str(p.reorder),'quantity':str(qty),'value':str(value),'reorderNeeded':qty<p.reorder,'serialised':p.serialised,'batchRequired':p.batch_required})
+            products[-1].update(alias=p.alias,dutyRate=str(p.duty_rate),openingQuantity=str(opening.quantity) if opening else '',
+                openingRate=str(opening.unit_rate) if opening else '',
+                openingValue=str(opening.value) if opening else '',
+                hasMovements=p.pk in moved_products)
         for rows in snapshots.values():
             for r in rows:
                 age=max(0,(as_of-day(r['received'])).days)
@@ -104,11 +111,17 @@ class StockWorkspace(AccountingAPIView):
                     require(ancestor.pk!=obj.pk,'A master cannot be its own ancestor.')
                     ancestor=ancestor.parent
                 obj.name=text(p.get('name'),150);obj.parent=parent
+                obj.alias=str(p.get('alias',''))[:150].strip()
+                obj.formal_name=str(p.get('formalName',''))[:150].strip() if p['kind']=='unit' else ''
                 obj.job_worker=str(p.get('jobWorker',''))[:200] if p['kind']=='godown' else ''
                 obj.save()
                 return Response({'id':obj.pk},status=201)
             if action=='product':
                 values=dict(name=text(p.get('name'),200),sku=text(p.get('sku'),90),unit=reference(StockMaster,p.get('unit'),kind='unit'),group=reference(StockMaster,p['group'],kind='group') if p.get('group') else None,category=reference(StockMaster,p['category'],kind='category') if p.get('category') else None,reorder=dec(p.get('reorder','0'),6),valuation=p.get('valuation','average'),serialised=p.get('serialised',False),batch_required=p.get('batchRequired',False),source_reference=str(p.get('sourceReference',''))[:150])
+                if 'alias' in p:values['alias']=str(p.get('alias',''))[:150].strip()
+                if 'dutyRate' in p:
+                    values['duty_rate']=dec(p.get('dutyRate') or '0',4)
+                    require(values['duty_rate']<=99999,'Rate of duty exceeds the supported range.')
                 require(values['valuation'] in {'average','fifo'},'Choose Average or FIFO.')
                 require(type(values['serialised']) is bool and type(values['batch_required']) is bool,'Tracking flags must be true or false.')
                 if p.get('id'):
@@ -118,6 +131,23 @@ class StockWorkspace(AccountingAPIView):
                     for k,v in values.items():setattr(obj,k,v)
                     obj.save()
                 else:obj=StockProduct.objects.create(**values)
+                opening_qty=dec(p.get('openingQuantity') or '0',6)
+                opening_rate=dec(p.get('openingRate') or '0',6)
+                if opening_qty or opening_rate:
+                    require(opening_qty>0,'Enter a positive opening quantity.')
+                    existing=StockEntry.objects.filter(product=obj,kind='opening').first()
+                    if existing:
+                        require(existing.quantity==opening_qty and existing.unit_rate==opening_rate,
+                                'Posted opening balances cannot be changed. Use a stock adjustment.')
+                    else:
+                        require(not StockEntry.objects.filter(product=obj).exists(),'Opening balance must precede other stock movements.')
+                        location,_=StockMaster.objects.get_or_create(kind='godown',name='Main Location')
+                        move_stock({'commandId':str(uuid5(NAMESPACE_URL,f'opening:{obj.company_id}:{obj.pk}')),
+                            'kind':'opening','number':f'OPEN-{obj.pk}','date':str(book.start_date),
+                            'product':obj.pk,'godown':location.pk,'quantity':str(opening_qty),
+                            'unitRate':str(opening_rate),'totalCost':str(money(opening_qty*opening_rate)),
+                            'batch':p.get('openingBatch',''),'serial':p.get('openingSerial',''),
+                            'notes':'Stock item opening balance'},request.user,book)
                 return Response({'id':obj.pk},status=201)
             if action=='reorder':
                 obj=reference(StockProduct,p.get('product'));obj.reorder=dec(p.get('reorder'),6);obj.save(update_fields=['reorder']);return Response({'id':obj.pk})
@@ -150,8 +180,10 @@ def move_stock(p,user,book):
     if previous:
         require(previous.digest==digest and previous.actor_id==user.pk,'Command already used with different details.')
         return previous
-    kind=p.get('kind');require(kind in {'receipt','delivery','transfer','journal-in','journal-out','physical','job-send','job-receive','additional-cost','sales-return','purchase-return'},'Select a movement type.')
+    kind=p.get('kind');require(kind in {'opening','receipt','delivery','transfer','journal-in','journal-out','physical','job-send','job-receive','additional-cost','sales-return','purchase-return'},'Select a movement type.')
     product=reference(StockProduct,p.get('product'));godown=reference(StockMaster,p.get('godown'),kind='godown')
+    if kind=='opening':
+        require(not StockEntry.objects.filter(product=product).exists(),'Opening balance must precede other stock movements.')
     when=day(p.get('date'));require(when>=book.start_date and (not book.closed_through or when>book.closed_through),'Date is before cutover or in a closed period.')
     require(not product.last_date or when>=product.last_date,'Backdated stock movement would invalidate later valuation.')
     qty=dec(p.get('quantity','0'),6);require(qty>0 or kind in {'physical','additional-cost'},'Quantity must be positive.')
@@ -213,11 +245,14 @@ def move_stock(p,user,book):
             part=left if i==len(values)-1 else money(extra*l.quantity/receipt.quantity);l.value+=part;l.save();left-=part
         entry.quantity=ZERO;entry.value=extra;entry.reference=receipt
         financial_stock(entry,ZERO,extra,user,'2300')
-    elif kind in {'receipt','journal-in'}:
-        total=dec(p.get('totalCost'),positive=qty>0)
+    elif kind in {'opening','receipt','journal-in'}:
+        total=dec(p.get('totalCost'),positive=qty>0 and kind!='opening')
         require(not serial or not StockLayer.objects.filter(product=product,serial=serial).exists(),'Serial already exists; use the transfer/job-work workflow for existing serials.')
         StockLayer.objects.create(receipt=entry,origin_receipt=entry,product=product,godown=godown,date=when,batch=batch,serial=serial,expiry=expiry,quantity=qty,value=total)
-        entry.value=total;financial_stock(entry,qty,total,user,'2300' if kind=='receipt' else '6100')
+        if kind=='opening':
+            entry.unit_rate=dec(p.get('unitRate'),6)
+            require(when==book.start_date and total==money(qty*entry.unit_rate),'Opening balance must use the cutover date and quantity times rate.')
+        entry.value=total;financial_stock(entry,qty,total,user,'3100' if kind=='opening' else '2300' if kind=='receipt' else '6100')
     else:
         if kind=='purchase-return':
             original=reference(StockEntry,p.get('reference'),product=product,kind='receipt')

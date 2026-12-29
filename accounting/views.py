@@ -3,7 +3,7 @@ from .api import AccountingAPIView
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from .models import Book, Account, Party, Document, PostingEvent, AccountGroup, CostCategory, Currency, VoucherType
-from .services import ACCOUNTS, require, text, day, post
+from .services import ACCOUNTS, require, text, day, post, dec, signed_dec
 from .reports import report, document_data
 
 
@@ -26,9 +26,9 @@ class Bootstrap(AccountingAPIView):
         from .models import CostCentre
         from erp.models import Customer
         return Response({'book': {'id':b.pk,'company':b.company,'currency':b.currency,'startDate':str(b.start_date),'fiscalMonth':b.fiscal_month,'valuation':b.valuation,'ledAccount':b.led_account,'closedThrough':str(b.closed_through) if b.closed_through else ''} if b else None,
-            'accounts':list(Account.objects.order_by('code').values('code','name','alias','kind','cash','control','is_current','group_id','pnl_section')),
-            'parties':list(Party.objects.order_by('name').values('id','name','alias','kind','source','group_id','gstin','tax_registration','contact')),
-            'groups':list(AccountGroup.objects.order_by('name').values('id','name','alias','kind','parent_id','pnl_section')),
+            'accounts':list(Account.objects.order_by('code').values('code','name','alias','kind','cash','control','is_current','group_id','pnl_section','ledger_type','maintain_bill_by_bill','default_credit_period_days','check_credit_days','mailing_name','mailing_address','state','country','pincode','provide_bank_details','bank_name','bank_branch','bank_account_name','bank_account_number','bank_routing_code','tax_registration','opening_balance')),
+            'parties':list(Party.objects.order_by('name').values('id','name','alias','kind','source','group_id','gstin','tax_registration','contact','maintain_bill_by_bill','default_credit_period_days','check_credit_days','mailing_name','mailing_address','state','country','pincode','provide_bank_details','bank_name','bank_branch','bank_account_name','bank_account_number','bank_routing_code','opening_balance')),
+            'groups':list(AccountGroup.objects.order_by('name').values('id','name','alias','kind','parent_id','pnl_section','behaves_like_subledger','net_debit_credit','used_for_calculation','purchase_allocation')),
             'costCentres':list(CostCentre.objects.values('id','name','category_id','parent_id')),
             'costCategories':list(CostCategory.objects.order_by('name').values('id','name')),
             'currencies':list(Currency.objects.order_by('code').values('code','name','symbol','decimal_places','show_in_millions','suffix_symbol','space_between','decimal_word','words_decimal_places')),
@@ -65,10 +65,20 @@ class Masters(AccountingAPIView):
         p = request.data
         metadata = {}
         if kind in {'accounts','parties'}:
-            for key,limit in [('alias',150)]+([('gstin',15),('tax_registration',50),('contact',200)] if kind=='parties' else []):
+            common=[('alias',150),('mailing_name',200),('mailing_address',4000),('state',120),('country',120),('pincode',30),('bank_name',150),('bank_branch',150),('bank_account_name',200),('bank_account_number',80),('bank_routing_code',80)]
+            extra=[('gstin',15),('tax_registration',50),('contact',200)] if kind=='parties' else [('tax_registration',50)]
+            for key,limit in common+extra:
                 value = p.get(key,'')
                 require(isinstance(value,str) and len(value)<=limit, f'{key} is too long or invalid.')
                 metadata[key] = value.strip()
+            for key in ('maintain_bill_by_bill','check_credit_days','provide_bank_details'):
+                value=p.get(key, key=='maintain_bill_by_bill' and kind=='parties')
+                require(type(value) is bool, f'{key} must be Yes or No.')
+                metadata[key]=value
+            days=p.get('default_credit_period_days',0)
+            require(type(days) is int and 0<=days<=3650, 'Default credit period must be between 0 and 3650 days.')
+            metadata['default_credit_period_days']=days
+            metadata['opening_balance']=signed_dec(p.get('opening_balance','0'))
         if kind == 'parties':
             require(p.get('kind') in {'customer','supplier'}, 'Select customer or supplier.')
             group = master_group(p, 'asset' if p['kind']=='customer' else 'liability')
@@ -100,6 +110,9 @@ class Masters(AccountingAPIView):
             access(request.user, admin=True)
             require(p.get('kind') in {'asset','liability','equity','income','expense'}, 'Select an account type.')
             require(type(p.get('cash',False)) is bool and (not p.get('cash') or p['kind']=='asset'), 'Cash/bank accounts must be assets.')
+            require(p.get('ledger_type','not_applicable') in {'not_applicable','invoice_rounding'}, 'Choose a valid ledger type.')
+            require(metadata['opening_balance']==0 or p['kind'] in {'asset','liability','equity'}, 'Opening balances are only available for balance-sheet ledgers.')
+            metadata['ledger_type']=p.get('ledger_type','not_applicable')
             try:
                 obj = Account.objects.create(code=text(p.get('code'),30),name=text(p.get('name'),150),kind=p['kind'],cash=p.get('cash',False),group=master_group(p,p['kind']),**metadata)
             except IntegrityError:
@@ -130,10 +143,24 @@ class Masters(AccountingAPIView):
                 seen.add(current.pk); current = groups.get(current.parent_id)
             obj.name = text(p.get('name'),150)
             obj.parent = parent
+            if 'alias' in p:
+                alias = p.get('alias')
+                require(isinstance(alias,str) and len(alias)<=150, 'Alias must be at most 150 characters.')
+                if 'expectedAlias' in p:
+                    require(p['expectedAlias']==obj.alias, 'This group changed. Reload before saving.')
+                obj.alias = alias.strip()
+            for key in ('behaves_like_subledger','net_debit_credit','used_for_calculation'):
+                if key in p:
+                    require(type(p[key]) is bool, f'{key} must be Yes or No.')
+                    setattr(obj,key,p[key])
+            if 'purchase_allocation' in p:
+                require(p['purchase_allocation'] in {'not_applicable','by_value','by_quantity'}, 'Choose a valid purchase allocation method.')
+                obj.purchase_allocation=p['purchase_allocation']
             from .tally_ledgers import PNL_SECTIONS
             obj.pnl_section = obj.pnl_section or PNL_SECTIONS.get(p['expectedName'], '')
             try:
-                with transaction.atomic(): obj.save(update_fields=['name','parent','pnl_section'])
+                fields=['name','parent','pnl_section'] + (['alias'] if 'alias' in p else []) + [key for key in ('behaves_like_subledger','net_debit_credit','used_for_calculation','purchase_allocation') if key in p]
+                with transaction.atomic(): obj.save(update_fields=fields)
             except IntegrityError:
                 raise ValidationError('A group with this name already exists.')
             return Response({'id':obj.pk})
@@ -154,7 +181,8 @@ class Masters(AccountingAPIView):
             require(model is not None, 'Select a ledger type.')
             require((model is Account and isinstance(p.get('ledger'), str)) or
                     (model is Party and type(p.get('ledger')) is int), 'Select a saved ledger.')
-            allowed = {'ledgerType', 'ledger', 'expectedName', 'expectedGroup', 'name', 'group'} if kind == 'ledger-update' else {'ledgerType', 'ledger', 'expectedName', 'expectedGroup'}
+            ledger_fields={'alias','contact','gstin','tax_registration','mailing_name','mailing_address','state','country','pincode','provide_bank_details','bank_name','bank_branch','bank_account_name','bank_account_number','bank_routing_code','maintain_bill_by_bill','default_credit_period_days','check_credit_days','opening_balance','ledger_type'}
+            allowed = {'ledgerType', 'ledger', 'expectedName', 'expectedGroup', 'name', 'group', 'expectedAlias'} | ledger_fields if kind == 'ledger-update' else {'ledgerType', 'ledger', 'expectedName', 'expectedGroup'}
             require(not set(p) - allowed, 'Ledger identity, classification, cash status and ERP links cannot be changed here.')
             obj = model.objects.select_for_update().filter(pk=p['ledger']).first()
             require(obj is not None, 'This ledger no longer exists. Reload the ledger list.')
@@ -164,7 +192,38 @@ class Masters(AccountingAPIView):
                 expected = obj.kind if model is Account else 'asset' if obj.kind == 'customer' else 'liability'
                 obj.name = text(p.get('name'), 150 if model is Account else 200)
                 obj.group = master_group(p, expected)
-                obj.save(update_fields=['name', 'group'])
+                fields=['name','group']
+                if 'alias' in p:
+                    alias=p.get('alias')
+                    require(isinstance(alias,str) and len(alias)<=150, 'Alias must be at most 150 characters.')
+                    if 'expectedAlias' in p: require(p['expectedAlias']==obj.alias, 'This ledger changed. Reload before saving.')
+                    obj.alias=alias.strip();fields.append('alias')
+                if model is Party:
+                    for key,limit in [('contact',200),('gstin',15),('tax_registration',50),('mailing_name',200),('mailing_address',4000),('state',120),('country',120),('pincode',30),('bank_name',150),('bank_branch',150),('bank_account_name',200),('bank_account_number',80),('bank_routing_code',80)]:
+                        if key not in p: continue
+                        value=p[key]
+                        require(isinstance(value,str) and len(value)<=limit, f'{key} is too long or invalid.')
+                        setattr(obj,key,value.strip());fields.append(key)
+                else:
+                    for key,limit in [('mailing_name',200),('mailing_address',4000),('state',120),('country',120),('pincode',30),('bank_name',150),('bank_branch',150),('bank_account_name',200),('bank_account_number',80),('bank_routing_code',80),('tax_registration',50)]:
+                        if key not in p: continue
+                        value=p[key];require(isinstance(value,str) and len(value)<=limit, f'{key} is too long or invalid.')
+                        setattr(obj,key,value.strip());fields.append(key)
+                for key in ('provide_bank_details','maintain_bill_by_bill','check_credit_days'):
+                    if key in p:
+                        require(type(p[key]) is bool, f'{key} must be Yes or No.')
+                        setattr(obj,key,p[key]);fields.append(key)
+                if 'default_credit_period_days' in p:
+                    require(type(p['default_credit_period_days']) is int and 0<=p['default_credit_period_days']<=3650, 'Default credit period must be between 0 and 3650 days.')
+                    obj.default_credit_period_days=p['default_credit_period_days'];fields.append('default_credit_period_days')
+                if 'opening_balance' in p:
+                    obj.opening_balance=signed_dec(p['opening_balance'])
+                    require(model is Party or obj.opening_balance==0 or obj.kind in {'asset','liability','equity'}, 'Opening balances are only available for balance-sheet ledgers.')
+                    fields.append('opening_balance')
+                if model is Account and 'ledger_type' in p:
+                    require(p['ledger_type'] in {'not_applicable','invoice_rounding'}, 'Choose a valid ledger type.')
+                    obj.ledger_type=p['ledger_type'];fields.append('ledger_type')
+                obj.save(update_fields=fields)
                 return Response({'id': obj.pk})
             require(not PostingEvent.objects.filter(document__isnull=True, cancelled=False).exists(),
                     'Resolve the posting queue before deleting ledgers; pending transactions may reference them.')
@@ -197,7 +256,12 @@ class Masters(AccountingAPIView):
                 parent = master_group({'group':p.get('parent')}, p['kind'])
                 alias = p.get('alias','')
                 require(isinstance(alias,str) and len(alias)<=150, 'Alias must be at most 150 characters.')
-                obj = AccountGroup.objects.create(name=text(p.get('name'),150),alias=alias.strip(),kind=p['kind'],parent=parent)
+                flags={}
+                for key in ('behaves_like_subledger','net_debit_credit','used_for_calculation'):
+                    value=p.get(key,False);require(type(value) is bool, f'{key} must be Yes or No.');flags[key]=value
+                allocation=p.get('purchase_allocation','not_applicable')
+                require(allocation in {'not_applicable','by_value','by_quantity'}, 'Choose a valid purchase allocation method.')
+                obj = AccountGroup.objects.create(name=text(p.get('name'),150),alias=alias.strip(),kind=p['kind'],parent=parent,purchase_allocation=allocation,**flags)
             elif kind == 'cost-categories':
                 obj = CostCategory.objects.create(name=text(p.get('name'),150))
             elif kind == 'currencies':
@@ -258,6 +322,49 @@ class Reports(AccountingAPIView):
     def get(self,request):
         access(request.user)
         return Response(report(request.query_params.get('start'),request.query_params.get('end'),request.query_params.get('party'),request.query_params.get('account')))
+
+
+class Statistics(AccountingAPIView):
+    def get(self, request):
+        access(request.user)
+        from .reports import voucher_statistics
+        start, end = day(request.query_params.get('start')), day(request.query_params.get('end'))
+        require(start <= end, 'Start date must be on or before end date.')
+        return Response(voucher_statistics(start, end))
+
+
+class GroupMonthly(AccountingAPIView):
+    def get(self, request):
+        access(request.user)
+        from .reports import group_monthly
+        start, end = day(request.query_params.get('start')), day(request.query_params.get('end'))
+        require(start <= end, 'Start date must be on or before end date.')
+        group = request.query_params.get('group')
+        require(not group or str(group).isdigit(), 'Select a valid group.')
+        return Response(group_monthly(start, end, int(group) if group else None))
+
+
+class RatioAnalysis(AccountingAPIView):
+    def get(self, request):
+        access(request.user)
+        from .ratio_analysis import ratio_analysis
+        start, end = day(request.query_params.get('start')), day(request.query_params.get('end'))
+        require(start <= end, 'Start date must be on or before end date.')
+        return Response(ratio_analysis(start, end, report(str(start), str(end))))
+
+
+class FundsFlow(AccountingAPIView):
+    def get(self, request):
+        access(request.user)
+        from .funds_analysis import funds_analysis
+        start, end = day(request.query_params.get('start')), day(request.query_params.get('end'))
+        require(start <= end, 'Start date must be on or before end date.')
+        interval = request.query_params.get('interval', 'monthly')
+        require(interval in {'daily','weekly','fortnightly','monthly','quarterly','half-yearly','yearly'}, 'Select a valid interval.')
+        require(interval != 'daily' or (end-start).days <= 3660, 'Select a shorter period for the daily view.')
+        book = Book.objects.first()
+        require(book is not None, 'Configure accounting first.')
+        return Response(funds_analysis(start, end, report(str(start), str(end)), interval, book.fiscal_month))
 
 
 class ClosePeriod(AccountingAPIView):

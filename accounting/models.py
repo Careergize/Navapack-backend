@@ -53,6 +53,10 @@ class AccountGroup(models.Model):
     pnl_section = models.CharField(max_length=24, blank=True)
     kind = models.CharField(max_length=12, choices=[(v, v) for v in ['asset', 'liability', 'equity', 'income', 'expense']])
     parent = models.ForeignKey('self', null=True, blank=True, related_name='children', on_delete=models.PROTECT)
+    behaves_like_subledger = models.BooleanField(default=False)
+    net_debit_credit = models.BooleanField(default=False)
+    used_for_calculation = models.BooleanField(default=False)
+    purchase_allocation = models.CharField(max_length=16, default='not_applicable', choices=[('not_applicable','Not Applicable'),('by_value','By Value'),('by_quantity','By Quantity')])
 
     class Meta:
         constraints = [models.UniqueConstraint(Lower('name'), 'company', name='accounting_group_name_unique')]
@@ -107,8 +111,26 @@ class Account(models.Model):
     kind = models.CharField(max_length=12, choices=[(v, v) for v in ['asset', 'liability', 'equity', 'income', 'expense']])
     cash = models.BooleanField(default=False)
     is_current = models.BooleanField(default=False)
+    current_override = models.BooleanField(null=True, default=None)
     control = models.BooleanField(default=False)
     group = models.ForeignKey(AccountGroup, null=True, blank=True, on_delete=models.PROTECT, related_name='accounts')
+    ledger_type = models.CharField(max_length=20, default='not_applicable', choices=[('not_applicable','Not Applicable'),('invoice_rounding','Invoice Rounding')])
+    maintain_bill_by_bill = models.BooleanField(default=False)
+    default_credit_period_days = models.PositiveSmallIntegerField(default=0)
+    check_credit_days = models.BooleanField(default=False)
+    mailing_name = models.CharField(max_length=200, blank=True)
+    mailing_address = models.TextField(blank=True)
+    state = models.CharField(max_length=120, blank=True)
+    country = models.CharField(max_length=120, blank=True)
+    pincode = models.CharField(max_length=30, blank=True)
+    provide_bank_details = models.BooleanField(default=False)
+    bank_name = models.CharField(max_length=150, blank=True)
+    bank_branch = models.CharField(max_length=150, blank=True)
+    bank_account_name = models.CharField(max_length=200, blank=True)
+    bank_account_number = models.CharField(max_length=80, blank=True)
+    bank_routing_code = models.CharField(max_length=80, blank=True)
+    tax_registration = models.CharField(max_length=50, blank=True)
+    opening_balance = models.DecimalField(max_digits=24, decimal_places=2, default=0)
 
 
     def save(self, *args, **kwargs):
@@ -124,6 +146,21 @@ class Party(models.Model):
     gstin = models.CharField(max_length=15,blank=True)
     tax_registration = models.CharField(max_length=50,blank=True)
     contact = models.CharField(max_length=200,blank=True)
+    maintain_bill_by_bill = models.BooleanField(default=True)
+    default_credit_period_days = models.PositiveSmallIntegerField(default=0)
+    check_credit_days = models.BooleanField(default=False)
+    mailing_name = models.CharField(max_length=200, blank=True)
+    mailing_address = models.TextField(blank=True)
+    state = models.CharField(max_length=120, blank=True)
+    country = models.CharField(max_length=120, blank=True)
+    pincode = models.CharField(max_length=30, blank=True)
+    provide_bank_details = models.BooleanField(default=False)
+    bank_name = models.CharField(max_length=150, blank=True)
+    bank_branch = models.CharField(max_length=150, blank=True)
+    bank_account_name = models.CharField(max_length=200, blank=True)
+    bank_account_number = models.CharField(max_length=80, blank=True)
+    bank_routing_code = models.CharField(max_length=80, blank=True)
+    opening_balance = models.DecimalField(max_digits=24, decimal_places=2, default=0)
     name = models.CharField(max_length=200)
     alias = models.CharField(max_length=150, blank=True)
     kind = models.CharField(max_length=10, choices=[('customer', 'Customer'), ('supplier', 'Supplier')])
@@ -174,6 +211,7 @@ class Document(models.Model):
     cost_centre = models.ForeignKey('CostCentre', null=True, blank=True, on_delete=models.PROTECT)
     total = models.DecimalField(max_digits=24, decimal_places=2)
     notes = models.TextField(blank=True)
+    voucher_details = models.JSONField(default=dict, blank=True)
     cash_class = models.CharField(max_length=15, default='operating')
     trade_payment = models.CharField(max_length=6, choices=[('cash', 'Cash'), ('credit', 'Credit')], blank=True, default='')
     receipt_mode = models.CharField(max_length=11, choices=ReceiptMode.choices, blank=True, default='')
@@ -195,6 +233,20 @@ class Document(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError('Posted documents cannot be deleted.')
+
+
+class VoucherDraft(models.Model):
+    """Unposted voucher entries. Posting still uses the normal voucher service."""
+    objects = ScopedManager()
+    company = models.ForeignKey(Book, default=company_id, on_delete=models.PROTECT)
+    command = models.UUIDField(unique=True)
+    kind = models.CharField(max_length=25)
+    date = models.DateField()
+    status = models.CharField(max_length=15, choices=[('optional','Optional'),('post-dated','Post-dated'),('cancelled','Cancelled'),('posted','Posted')])
+    payload = models.JSONField(default=dict)
+    result = models.JSONField(default=dict)
+    actor = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class DocumentLine(models.Model):
@@ -343,3 +395,29 @@ class VoucherSubmission(models.Model):
     result=models.JSONField(default=dict)
     actor=models.ForeignKey('accounts.User',on_delete=models.PROTECT)
     created_at=models.DateTimeField(auto_now_add=True)
+
+
+class ReversingJournal(models.Model):
+    company = models.ForeignKey(Book, default=company_id, on_delete=models.PROTECT)
+    objects = ScopedManager()
+    command = models.UUIDField()
+    number = models.CharField(max_length=60)
+    date = models.DateField()
+    applicable_until = models.DateField()
+    narration = models.TextField(blank=True)
+    lines = models.JSONField(default=list)
+    cancelled = models.BooleanField(default=False)
+    actor = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['company', 'number'], name='accounting_reversing_number'),
+                       models.UniqueConstraint(fields=['company', 'command'], name='accounting_reversing_command')]
+
+
+class ReportingScenario(models.Model):
+    company = models.ForeignKey(Book, default=company_id, on_delete=models.PROTECT)
+    objects = ScopedManager()
+    name = models.CharField(max_length=150)
+    include_actuals = models.BooleanField(default=True)
+    include_reversing = models.BooleanField(default=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(Lower('name'), 'company', name='accounting_scenario_name')]

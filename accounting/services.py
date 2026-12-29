@@ -43,6 +43,18 @@ def dec(value, places=2, positive=False):
         raise ValidationError('Enter a valid decimal number.')
 
 
+def signed_dec(value, places=2):
+    """Validate an opening balance, where Dr/Cr is represented by its sign."""
+    try:
+        require(not isinstance(value, bool), 'Invalid numeric value.')
+        n = Decimal(str(value))
+        require(n.is_finite() and abs(n) <= Decimal('1e14'), 'Enter a finite opening balance (maximum 100 trillion).')
+        require(n == n.quantize(Decimal(1).scaleb(-places)), f'Use at most {places} decimal places.')
+        return n
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError('Enter a valid opening balance.')
+
+
 def money(value):
     require(value.is_finite() and abs(value) <= Decimal('1e20'), 'Amount exceeds the supported accounting range.')
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
@@ -164,10 +176,29 @@ def post(payload, user, source=None):
     if kind == 'assign-cost':
         require(customer is not None, 'Select the customer receiving this cost.')
         party = customer
+    details=payload.get('voucherDetails') or {}
+    detail_fields={'dispatch':{'deliveryNote','dispatchedThrough','carrier','destination','trackingNumber','terms'},
+                   'export':{'port','country','shippingReference','placeOfReceipt','vessel','portOfDischarge','billOfEntry','date','portCode'},
+                   'order':{'number','date','terms'},
+                   'party':{'name','address','country','taxRegistration'},
+                   'consignee':{'name','address','country','taxRegistration'},
+                   'reference':{'number','date'},
+                   'bank':{'bankName','instrumentNumber','date','transactionType'},
+                   'effective':{'date','voucherDate'}}
+    require(isinstance(details,dict) and set(details)<=set(detail_fields),'Invalid voucher details.')
+    clean_details={}
+    for section,values in details.items():
+        require(isinstance(values,dict) and set(values)<=detail_fields[section],'Invalid voucher detail fields.')
+        clean_details[section]={}
+        for key,value in values.items():
+            require(isinstance(value,str) and len(value)<=1000,'Voucher detail values must be text up to 1,000 characters.')
+            if key in {'date','voucherDate'} and value: day(value)
+            if value: clean_details[section][key]=value
     doc = Document.objects.create(command=command, digest=digest, source=source, kind=kind,
         number=text(payload.get('number'), 80), date=when, currency=currency, fx=fx, party=party,
         total=0, notes=str(payload.get('notes', ''))[:2000], actor=user,
-        cash_class=payload.get('cashClass', 'operating'), voucher_type=voucher_type, cost_category=cost_category)
+        cash_class=payload.get('cashClass', 'operating'), voucher_type=voucher_type, cost_category=cost_category,
+        voucher_details=clean_details)
     doc.entry_mode=str(payload.get('entryMode',''))[:12]
     doc.external_number=str(payload.get('supplierInvoiceNumber',''))[:80]
     doc.external_date=day(payload['supplierInvoiceDate']) if payload.get('supplierInvoiceDate') else None

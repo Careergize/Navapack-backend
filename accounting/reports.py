@@ -1,9 +1,151 @@
 from collections import defaultdict
 from decimal import Decimal
 from django.db.models import Sum
-from .models import Book, Account, Party, Document, JournalLine, StockValue, ValueMovement, CostAssignment, AccountGroup
+from .models import Book, Account, Party, Document, JournalLine, StockValue, ValueMovement, CostAssignment, AccountGroup, VoucherDraft, VoucherType, Currency, VoucherSubmission
 from .scope import scoped_key
 from .services import day, require, ZERO, outstanding
+
+
+def group_monthly(start, end, group_id=None):
+    from datetime import timedelta
+    book = Book.objects.first()
+    require(book is not None, 'Configure accounting first.')
+    groups = {g.pk:g for g in AccountGroup.objects.all()}
+    require(group_id is None or group_id in groups, 'Select a valid group.')
+    # Older books may have standard groups at the root. Match the hierarchy
+    # used by the report without changing the stored masters.
+    from .chart_defaults import GROUPS
+    from .scope import local_code
+    standard = {name: parent for _, name, parent in GROUPS}
+    by_name = {g.name: g.pk for g in groups.values()}
+    parents = {g.pk: g.parent_id or by_name.get(standard.get(g.name)) for g in groups.values()}
+    controls = {'1100':'Cash-in-Hand','1200':'Bank Accounts','1300':'Sundry Debtors',
+                '1400':'Stock-in-Hand','1500':'Current Assets','1600':'Stock-in-Hand',
+                '2100':'Sundry Creditors','2200':'Duties & Taxes','2300':'Current Liabilities'}
+    def included(pk):
+        if group_id is None: return True
+        seen = set()
+        while pk in groups and pk not in seen:
+            if pk == group_id: return True
+            seen.add(pk); pk = parents.get(pk)
+        return False
+    def effective_group(account):
+        group = groups.get(account.group_id)
+        if group and group.name in {'Assets', 'Liabilities'}:
+            return by_name.get(controls.get(local_code(account.pk)), account.group_id)
+        return account.group_id
+    accounts = [a for a in Account.objects.all() if included(effective_group(a))]
+    codes = {a.pk for a in accounts}
+    opening = sum((a.opening_balance for a in accounts), ZERO) if start >= book.start_date else ZERO
+    if start >= book.start_date:
+        for p in Party.objects.all():
+            if scoped_key('1300' if p.kind=='customer' else '2100') in codes: opening += p.opening_balance
+    lines = JournalLine.objects.filter(account_id__in=codes,document__date__lte=end).select_related('document')
+    monthly = defaultdict(lambda: [ZERO,ZERO,{}])
+    for line in lines:
+        when = line.document.date
+        if when < start:
+            opening += line.debit-line.credit
+            continue
+        key = when.replace(day=1)
+        values = monthly[key]; values[0] += line.debit; values[1] += line.credit
+        entry = values[2].setdefault(line.document_id, {'number':line.document.number,'date':str(when),'debit':ZERO,'credit':ZERO})
+        entry['debit'] += line.debit; entry['credit'] += line.credit
+    rows=[]; current=start.replace(day=1); balance=opening
+    while current <= end:
+        debit, credit, entries = monthly[current]
+        balance += debit-credit
+        rows.append({'month':str(current)[:7],'debit':str(debit),'credit':str(credit),'balance':str(balance),
+                     'entries':[{**v,'debit':str(v['debit']),'credit':str(v['credit'])} for v in entries.values()]})
+        current = (current.replace(day=28)+timedelta(days=4)).replace(day=1)
+    return {'opening':str(opening),'months':rows}
+
+
+def voucher_statistics(start, end):
+    from .stock_models import StockMaster, StockProduct, StockOrder, StockEntry
+    from .masters import BASE_VOUCHERS
+    types = list(VoucherType.objects.order_by('name'))
+    type_ids = {t.pk for t in types}
+    default_types = {t.base_kind:t.pk for t in types if BASE_VOUCHERS.get(t.base_kind)==t.name}
+    def type_key(kind, type_id=None):
+        pk = int(type_id) if str(type_id or '').isdigit() else default_types.get(kind)
+        return ('type',pk) if pk in type_ids else ('kind',kind)
+    counts = {('type', t.pk): [] for t in types}
+    for kind in BASE_VOUCHERS:
+        if kind not in default_types: counts[('kind',kind)] = []
+    def add(kind, type_id, date, number, status='posted'):
+        counts.setdefault(type_key(kind,type_id),[]).append({'date':str(date),'number':number,'status':status})
+    for row in Document.objects.filter(date__range=(start,end)).values('kind','voucher_type_id','date','number'):
+        add(row['kind'],row['voucher_type_id'],row['date'],row['number'])
+    for draft in VoucherDraft.objects.filter(date__range=(start,end),status__in=['optional','post-dated','cancelled']):
+        add(draft.kind,draft.payload.get('voucherType'),draft.date,draft.payload.get('number') or 'Draft '+str(draft.pk),draft.status)
+    # Stock-only vouchers and orders do not create accounting documents. Their submission
+    # records retain the voucher number and kind, including multi-line submissions.
+    stock_kinds = {'stock-journal','physical','delivery','receipt-note','sale-order','purchase-order'}
+    stock_dates = dict(StockEntry.objects.filter(date__range=(start,end),voucher__isnull=True).values_list('pk','date'))
+    orders = {pk:(date,cancelled) for pk,date,cancelled in StockOrder.objects.filter(date__range=(start,end)).values_list('pk','date','cancelled')}
+    for submission in VoucherSubmission.objects.filter(result__kind__in=stock_kinds).only('result').iterator():
+        result = submission.result
+        kind = result.get('kind')
+        if kind not in stock_kinds: continue
+        ids = result.get('stockEntries') or []
+        order_ids = result.get('orders') or []
+        if ids:
+            dates = [stock_dates[pk] for pk in ids if pk in stock_dates]
+            status = 'posted'
+        elif order_ids:
+            dates = [orders[pk][0] for pk in order_ids if pk in orders]
+            status = 'cancelled' if all(orders.get(pk,(None,False))[1] for pk in order_ids) else 'posted'
+        else: continue
+        if dates: add(kind,result.get('voucherType'),dates[0],result.get('number',''),status)
+    def row_data(pk,kind,name,entries):
+        return {'id':pk,'kind':kind,'name':name,'count':sum(e['status']!='cancelled' for e in entries),
+                'cancelled':sum(e['status']=='cancelled' for e in entries),'entries':entries}
+    rows = [row_data(t.pk,t.base_kind,t.name,counts[('type',t.pk)]) for t in types]
+    rows += [row_data(None,kind,BASE_VOUCHERS.get(kind,kind),v) for (tag,kind),v in counts.items() if tag=='kind']
+    rows.sort(key=lambda r:r['name'].lower())
+    masters = [('Groups',AccountGroup.objects.count()),('Ledgers',Account.objects.count()+Party.objects.count()),
+               ('Stock Groups',StockMaster.objects.filter(kind='group').count()),('Stock Items',StockProduct.objects.count()),
+               ('Voucher Types',len(types)),('Units',StockMaster.objects.filter(kind='unit').count()),('Currencies',Currency.objects.count())]
+    return {'vouchers':rows,'masters':[{'name':name,'count':count} for name,count in masters]}
+
+
+def receipts_and_payments(documents, cash_accounts):
+    """Cash movement by counterpart ledger, excluding internal transfers."""
+    receipts, payments = {}, {}
+    opening = sum((Decimal(a['opening']) for a in cash_accounts), ZERO)
+    closing = sum((Decimal(a['closing']) for a in cash_accounts), ZERO)
+    for document in documents:
+        lines = list(document.journal.all())
+        cash = sum((line.debit-line.credit for line in lines if line.account.cash), ZERO)
+        if document.kind == 'opening':
+            opening += cash
+            continue
+        if not cash:
+            continue
+        counterparts = [line for line in lines if not line.account.cash and line.debit != line.credit]
+        opposite = all((line.credit-line.debit)*cash > 0 for line in counterparts)
+        if not counterparts or not opposite or sum((line.credit-line.debit for line in counterparts), ZERO) != cash:
+            rows = [('Mixed cash entries', None, None, None, cash)]
+        else:
+            rows = []
+            for line in counterparts:
+                party = line.party if line.account.control and line.party_id else None
+                group = (party.group.name if party and party.group else
+                         ('Sundry Debtors' if party.kind == 'customer' else 'Sundry Creditors') if party else
+                         line.account.group.name if line.account.group else 'Ungrouped')
+                rows.append((group, None if party else line.account_id, party.pk if party else None,
+                             party.name if party else line.account.name, line.credit-line.debit))
+        for group, code, party_id, name, amount in rows:
+            side = receipts if amount > 0 else payments
+            key = (group, code, party_id)
+            row = side.setdefault(key, {'group':group,'account':code,'party':party_id,'name':name or group,'amount':ZERO,'entries':[]})
+            row['amount'] += abs(amount)
+            row['entries'].append({'document':document.pk,'number':document.number,'date':str(document.date),
+                                   'amount':str(abs(amount))})
+    def serialize(side):
+        return [{**row,'amount':str(row['amount'])} for row in sorted(side.values(),key=lambda r:(r['group'],r['name']))]
+    return {'opening':str(opening),'closing':str(closing),'receipts':serialize(receipts),'payments':serialize(payments)}
 
 
 def document_data(d, as_of=None):
@@ -16,11 +158,12 @@ def document_data(d, as_of=None):
     return {'id': d.pk, 'kind': d.kind, 'number': d.number, 'date': str(d.date), 'party': d.party_id,
         'partyName': d.party.name if d.party else payment_account.account.name if payment_account else '',
         'ledgerAccount': payment_account.account_id if payment_account else None,
-        'currency': d.currency, 'fx': str(d.fx), 'total': str(d.total),
+        'currency': d.currency, 'fx': str(d.fx), 'total': str(d.total), 'cashClass':d.cash_class,
         'outstanding': str(outstanding(d, as_of)) if d.kind in {'invoice','bill'} else None,
         'unallocated': str(d.total - sum((a.amount for a in dated_allocations), ZERO)) if (d.kind=='receipt' and d.party and d.party.kind=='customer') or (d.kind=='payment' and d.party and d.party.kind=='supplier') else None,
         'reversed': hasattr(d, 'reversal') and (not as_of or d.reversal.date <= as_of), 'reversalOf': d.reversal_of_id, 'notes': d.notes, 'source': d.source,
         'actor': d.actor_id, 'createdAt': d.created_at.isoformat(), 'allocations': allocations,
+        'voucherDetails': d.voucher_details,
         'entryMode':d.entry_mode,'supplierInvoiceNumber':d.external_number,'supplierInvoiceDate':str(d.external_date) if d.external_date else None,'salesperson':d.salesperson,'dueDate':str(d.due_date) if d.due_date else None,'annualInterestRate':str(d.annual_interest_rate),'costCentre':d.cost_centre_id,'adjustmentOf':d.adjustment_of_id,
         'salePayment':d.trade_payment if d.kind=='invoice' else None,'purchaseMethod':d.purchase_method,'receiptMode':d.receipt_mode,
         'voucherType':d.voucher_type_id, 'voucherTypeName':d.voucher_type.name if d.voucher_type else '',
@@ -89,6 +232,23 @@ def report(start, end, party=None, account_code=None):
                     'costCategory':l.document.cost_category.name if l.document.cost_category else 'Uncategorised',
                     'kind': l.document.kind, 'party': l.party.name if l.party else '', 'debit': str(l.debit), 'credit': str(l.credit),
                     'balance': str(running), 'currency': l.document.currency, 'foreignAmount': str(l.foreign_amount)})
+    if start >= book.start_date:
+        for a in Account.objects.all():
+            balances[a.pk][0] += a.opening_balance
+        for p in Party.objects.all():
+            control_code = scoped_key('1300' if p.kind == 'customer' else '2100')
+            balances[control_code][0] += p.opening_balance
+            customer[p.pk][0] += p.opening_balance
+        if party:
+            opening_party = Party.objects.filter(pk=party).first()
+            if opening_party:
+                opening += opening_party.opening_balance
+                running += opening_party.opening_balance
+        elif account_code:
+            opening_account = Account.objects.filter(pk=account_code).first()
+            if opening_account:
+                opening += opening_account.opening_balance
+                running += opening_account.opening_balance
     trial = []; income = ZERO; expenses = ZERO
     sheet = defaultdict(lambda: ZERO)
     for a in Account.objects.select_related('group').order_by('code'):
@@ -112,6 +272,8 @@ def report(start, end, party=None, account_code=None):
     party_totals = [{'id': pk, 'name': parties[pk].name, 'kind': parties[pk].kind, 'groupId':parties[pk].group_id,
                     'group':parties[pk].group.name if parties[pk].group else 'Ungrouped', 'opening': str(v[0]), 'debit': str(v[1]), 'credit': str(v[2]), 'balance': str(v[0]+v[1]-v[2])} for pk,v in customer.items()]
     docs = Document.objects.filter(date__range=(start,end)).select_related('party','reversal_of').prefetch_related('items','allocations__bill__items','allocations__item_line','settlements__payment','journal').order_by('-date','-id')
+    cash_documents=Document.objects.filter(date__range=(start,end)).prefetch_related('journal__account__group','journal__party__group')
+    receipts_payments=receipts_and_payments(cash_documents,cash_accounts)
     # Financial sales/purchases and expense rows include reversals as signed rows.
     transaction_rows = []
     for d in docs:
@@ -193,6 +355,10 @@ def report(start, end, party=None, account_code=None):
         'trialBalance': trial, 'trialDifference': str(sum((Decimal(r['balance']) for r in trial),ZERO)),
         'cashFlow': dict((k,str(v)) for k,v in cash_flow.items()), 'cashBank': cash_accounts,
         'cashFlowDetails':[{'category':k,'inflows':str(v[0]),'outflows':str(v[1]),'net':str(v[0]-v[1])} for k,v in cash_details.items()],
+        'receiptsAndPayments':receipts_payments,
         'partyBalances': party_totals, 'ledger': ledger, 'ledgerOpening': str(opening), 'ledgerClosing': str(running),
         'transactions': transaction_rows, 'documents': [document_data(d,end) for d in docs],
+        'voucherDrafts':[{'id':d.pk,'kind':d.kind,'date':str(d.date),'status':d.status,
+                          'formState':d.payload} for d in VoucherDraft.objects.filter(
+                              date__range=(start,end),status__in=['optional','post-dated','cancelled']).order_by('date','pk')],
         'inventory': inventory}

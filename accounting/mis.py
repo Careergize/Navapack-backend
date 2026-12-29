@@ -8,6 +8,7 @@ from .models import Book, Account, Document, DocumentLine, JournalLine
 from .scope import local_code
 from .services import ZERO, day, require, money
 from .views import access
+from .financial_classification import is_current_ledger
 
 
 class MIS(AccountingAPIView):
@@ -54,27 +55,29 @@ class MIS(AccountingAPIView):
             key=str(month)[:7];v=monthly[key];monthly_rows.append({'month':key,'inflow':str(v[0]),'outflow':str(v[1]),'net':str(v[0]-v[1]),'voucherIds':sorted(month_refs[key])})
             month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
         prev={r['code']:Decimal(r['balance']) for r in previous['trialBalance']}
-        current_assets=ZERO;current_liabilities=ZERO;working_start=ZERO;funds=[]
-        account_map={a.pk:a for a in Account.objects.all()}
+        current_assets=ZERO;current_liabilities=ZERO;working_start=ZERO
+        account_map={a.pk:a for a in Account.objects.select_related('group')}
+        current_codes={pk for pk,a in account_map.items() if is_current_ledger(a)}
         for row in current['trialBalance']:
             a=account_map[row['code']];balance=Decimal(row['balance']);opening=prev.get(a.pk,ZERO);change=balance-opening
-            if a.is_current and a.kind in {'asset','liability'}:
+            if a.pk in current_codes:
                 if a.kind=='asset':current_assets+=balance
                 else:current_liabilities-=balance
                 working_start+=opening
-            elif a.kind in {'asset','liability','equity'} and change:
-                # Positive debit movement consumes funds; positive credit supplies funds.
-                funds.append({'code':a.pk,'ledger':a.name,'source':str(max(-change,ZERO)),'application':str(max(change,ZERO))})
         sales_accounts=set(DocumentLine.objects.filter(document__kind='invoice',document__date__lte=end,category__isnull=False).values_list('category_id',flat=True))
         net=Decimal(current['profitLoss']['netProfit']);sales_total=sum((Decimal(r['credit'])-Decimal(r['debit']) for r in current['trialBalance'] if r['code'] in sales_accounts or local_code(r['code'])=='4100' or account_map[r['code']].pnl_section=='sales'),ZERO)
         cogs=sum((Decimal(r['debit'])-Decimal(r['credit']) for r in current['trialBalance'] if local_code(r['code'])=='5100'),ZERO)
         direct=sum((Decimal(r['debit'])-Decimal(r['credit']) for r in current['trialBalance'] if account_map[r['code']].pnl_section=='direct_expense'),ZERO)
         gross=sales_total-cogs-direct
-        funds.append({'ledger':'Net profit / loss for period','source':str(max(net,ZERO)),'application':str(max(-net,ZERO))})
         ratio=lambda n,d: str(money(n/d)) if d else None
         ratios=[{'ratio':'Current ratio','value':ratio(current_assets,current_liabilities),'basis':'Current assets / current liabilities; classify current ledgers below.'},{'ratio':'Gross profit margin (%)','value':ratio(gross*100,sales_total),'basis':'(Net sales - cost of sales - direct expenses) / net sales × 100'},{'ratio':'Net profit margin (%)','value':ratio(net*100,sales_total),'basis':'Net profit / net sales × 100'},{'ratio':'Working capital','value':str(current_assets-current_liabilities),'basis':'Current assets - current liabilities'}]
+        from .funds_analysis import funds_analysis
+        fund_analysis=funds_analysis(start,end,current)
+        funds=fund_analysis['summary']
+        working_start=Decimal(fund_analysis['opening'])
+        ratios.extend(fund_analysis['ratios'])
         comparisons=[{'metric':label,'previous':previous['profitLoss'][key],'current':current['profitLoss'][key],'change':str(Decimal(current['profitLoss'][key])-Decimal(previous['profitLoss'][key]))} for label,key in [('Income','income'),('Expenses','expenses'),('Net profit','netProfit')]]
-        payload={'currency':current['currency'],'start':str(start),'end':str(end),'previousStart':str(start-delta),'previousEnd':str(start-timedelta(days=1)), 'documents':[document_data(d) for d in docs], 'reports':{'Balance Sheet':current['balanceSheet']['accounts'],'Profit and Loss':current['profitLoss']['accounts'],'Trial Balance':current['trialBalance'],'Cash Flow':monthly_rows,'Fund Flow':funds,'Day Book':[{'document':d.pk,'number':d.number,'date':str(d.date),'kind':d.kind,'party':d.party.name if d.party else '', 'currency':d.currency,'amount':str(d.total)} for d in docs], 'Cash Book':cash,'Bank Book':bank,'General Ledger':ledger,'Group Summary':current['groupSummary'],'Ratio Analysis':ratios,'Sales Register':sales,'Customer-wise sales':[{'customerId':k[0],'customer':k[1],'currency':current['currency'],'netSales':str(v),'voucherIds':sorted(customer_refs[k])} for k,v in customer_sales.items()],'Product-wise sales':[{'item':k[0],'product':k[1],'unit':k[2],'currency':current['currency'],'netSales':str(v),'voucherIds':sorted(product_refs[k])} for k,v in product_sales.items()],'Salesperson-wise sales':[{'salesperson':k,'currency':current['currency'],'netSales':str(v),'voucherIds':sorted(person_refs[k])} for k,v in person_sales.items()],'Sales returns':[r for r in sales if r['kind']=='credit-note'],'Purchase Register':purchases,'Expense analysis':[{'code':k,'ledger':account_map[k].name,'expense':str(v),'voucherIds':sorted(expense_refs[k])} for k,v in expenses.items()],'Period-wise comparisons':comparisons,'Gross / Net profit':[{'grossProfit':str(gross),'netProfit':str(net),'netSales':str(sales_total),'costOfSales':str(cogs),'directExpenses':str(direct)}]},'currentAccounts':list(Account.objects.filter(kind__in=['asset','liability']).values('code','name','is_current')),'workingCapitalChange':str(current_assets-current_liabilities-working_start),'basis':'Amounts use posted journals. Sales breakdowns use invoice lines. Ratios with zero denominators are unavailable. Each currency remains separate in invoice registers.'}
+        payload={'currency':current['currency'],'start':str(start),'end':str(end),'previousStart':str(start-delta),'previousEnd':str(start-timedelta(days=1)), 'documents':[document_data(d) for d in docs], 'reports':{'Balance Sheet':current['balanceSheet']['accounts'],'Profit and Loss':current['profitLoss']['accounts'],'Trial Balance':current['trialBalance'],'Cash Flow':monthly_rows,'Fund Flow':funds,'Day Book':[{'document':d.pk,'number':d.number,'date':str(d.date),'kind':d.kind,'party':d.party.name if d.party else '', 'currency':d.currency,'amount':str(d.total)} for d in docs], 'Cash Book':cash,'Bank Book':bank,'General Ledger':ledger,'Group Summary':current['groupSummary'],'Ratio Analysis':ratios,'Sales Register':sales,'Customer-wise sales':[{'customerId':k[0],'customer':k[1],'currency':current['currency'],'netSales':str(v),'voucherIds':sorted(customer_refs[k])} for k,v in customer_sales.items()],'Product-wise sales':[{'item':k[0],'product':k[1],'unit':k[2],'currency':current['currency'],'netSales':str(v),'voucherIds':sorted(product_refs[k])} for k,v in product_sales.items()],'Salesperson-wise sales':[{'salesperson':k,'currency':current['currency'],'netSales':str(v),'voucherIds':sorted(person_refs[k])} for k,v in person_sales.items()],'Sales returns':[r for r in sales if r['kind']=='credit-note'],'Purchase Register':purchases,'Expense analysis':[{'code':k,'ledger':account_map[k].name,'expense':str(v),'voucherIds':sorted(expense_refs[k])} for k,v in expenses.items()],'Period-wise comparisons':comparisons,'Gross / Net profit':[{'grossProfit':str(gross),'netProfit':str(net),'netSales':str(sales_total),'costOfSales':str(cogs),'directExpenses':str(direct)}]},'currentAccounts':[{'code':a.pk,'name':a.name,'is_current':is_current_ledger(a)} for a in Account.objects.filter(kind__in=['asset','liability']).select_related('group')],'workingCapitalChange':str(current_assets-current_liabilities-working_start),'basis':'Amounts use posted journals. Sales breakdowns use invoice lines. Ratios with zero denominators are unavailable. Each currency remains separate in invoice registers.'}
 
         history=list(JournalLine.objects.filter(document__date__lte=end).select_related('account__group','document'))
         closing_refs=defaultdict(set);period_refs=defaultdict(set);group_refs=defaultdict(set)
@@ -86,11 +89,15 @@ class MIS(AccountingAPIView):
                 period_refs[line.account_id].add(line.document_id)
                 if line.account.kind in {'income','expense'}:profit_refs.add(line.document_id)
             if start-delta<=line.document.date<start and line.account.kind in {'income','expense'}:previous_profit_refs.add(line.document_id)
-            if line.account.is_current and line.account.kind in {'asset','liability'}:current_refs.add(line.document_id)
+            if line.account_id in current_codes:current_refs.add(line.document_id)
             group=line.account.group;seen=set()
             while group and group.pk not in seen:
                 seen.add(group.pk);group_refs[group.pk].add(line.document_id);group=group.parent
         reports=payload['reports']
+        reports['Fund Flow']=fund_analysis['summary']
+        reports['Funds Flow']=fund_analysis['months']
+        reports['Working Capital Summary']=fund_analysis['workingCapital']
+        payload['fundsFlow']={k:fund_analysis[k] for k in ('opening','closing')}
         reports['Profit and Loss Account']=reports.pop('Profit and Loss')
         for name in ['Balance Sheet','Trial Balance','Profit and Loss Account']:
             for row in reports[name]:
@@ -99,7 +106,13 @@ class MIS(AccountingAPIView):
         for row in reports['Fund Flow']:
             row['voucherIds']=sorted(profit_refs if row['ledger']=='Net profit / loss for period' else period_refs[row['code']])
         for row in reports['Group Summary']:row['voucherIds']=sorted(group_refs[row['id']]) if row['id'] else sorted({line.document_id for line in history if not line.account.group_id and line.account.kind==row['kind']})
-        for row in reports['Ratio Analysis']:row['voucherIds']=sorted(current_refs if row['ratio'] in {'Current ratio','Working capital'} else profit_refs)
+        for row in reports['Ratio Analysis']:
+            name=row['ratio']
+            if name in {'Current ratio','Working capital','Quick ratio'}: ids=current_refs
+            elif name=='Liabilities to equity': ids={line.document_id for line in history if line.account.kind in {'liability','equity','income','expense'}}
+            else: ids=profit_refs
+            row['voucherIds']=sorted(ids)
+        for row in reports['Working Capital Summary']: row['voucherIds']=sorted(closing_refs[row['code']])
         for row in reports['Period-wise comparisons']:row['voucherIds']=sorted(profit_refs|previous_profit_refs)
         opening_balances=defaultdict(lambda:ZERO)
         for line in history:
@@ -137,5 +150,5 @@ class MIS(AccountingAPIView):
         require(type(request.data.get('isCurrent')) is bool,'Choose current or non-current.')
         a=Account.objects.filter(pk=request.data.get('account'),kind__in=['asset','liability']).first()
         require(a is not None,'Select an asset or liability ledger in this company.')
-        a.is_current=request.data['isCurrent'];a.save(update_fields=['is_current'])
+        a.is_current=request.data['isCurrent'];a.current_override=a.is_current;a.save(update_fields=['is_current','current_override'])
         return Response({'code':a.pk})

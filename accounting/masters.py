@@ -12,6 +12,8 @@ def seed_masters(group_model=AccountGroup, currency_model=Currency, voucher_mode
     groups={}
     for kind,name in [('asset','Assets'),('liability','Liabilities'),('equity','Equity'),('income','Income'),('expense','Expenses')]:
         groups[kind],_=group_model.objects.get_or_create(name=name,defaults={'kind':kind})
+    from .chart_defaults import seed_chart_groups
+    seed_chart_groups()
     if account_model:
         # New group metadata only. Never change posted journal amounts or parties.
         for kind,group in groups.items():

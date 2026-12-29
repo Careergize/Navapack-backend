@@ -6,7 +6,7 @@ from uuid import UUID, uuid5
 from django.db import transaction, IntegrityError
 from rest_framework.response import Response
 from .api import AccountingAPIView
-from .models import Book, Account, Party, Document, JournalLine, VoucherType, VoucherSequence, VoucherSubmission, CostCentre
+from .models import Book, Account, Party, Document, JournalLine, VoucherType, VoucherSequence, VoucherSubmission, VoucherDraft, CostCentre
 from .stock_models import StockProduct, StockMaster, StockEntry, StockOrder, StockLayer
 from .stock_api import move_stock, stock_balance, reference
 from .scope import local_code
@@ -63,15 +63,17 @@ class VoucherEntry(AccountingAPIView):
     def get(self,request):
         access(request.user)
         book=Book.objects.get();as_of=day(request.query_params.get('date')) if request.query_params.get('date') else __import__('datetime').date.today()
+        balance_date=day(request.query_params.get('balanceDate')) if request.query_params.get('balanceDate') else as_of
         balances={};parties={}
-        for line in JournalLine.objects.filter(document__date__lte=as_of):
+        for line in JournalLine.objects.filter(document__date__lte=balance_date):
             balances[line.account_id]=balances.get(line.account_id,ZERO)+line.debit-line.credit
             if line.party_id and local_code(line.account_id) in {'1300','2100'}:parties[line.party_id]=parties.get(line.party_id,ZERO)+line.debit-line.credit
         return_kind='invoice' if request.query_params.get('kind')=='credit-note' else 'bill'
         originals=Document.objects.filter(kind=return_kind,date__lte=as_of,reversal__isnull=True).select_related('party') if request.query_params.get('kind') in {'credit-note','debit-note'} else []
         return Response({'company':book.company,'currency':book.currency,'startDate':str(book.start_date),'kinds':KINDS,
             'accounts':[{'code':a.pk,'name':a.name,'kind':a.kind,'cash':a.cash,'control':a.control,'balance':str(balances.get(a.pk,ZERO))} for a in Account.objects.order_by('name')],
-            'parties':[{'id':p.pk,'name':p.name,'kind':p.kind,'balance':str(parties.get(p.pk,ZERO))} for p in Party.objects.order_by('name')],
+            'parties':[{'id':p.pk,'name':p.name,'kind':p.kind,'balance':str(parties.get(p.pk,ZERO)),
+                        'address':p.mailing_address,'country':p.country,'taxRegistration':p.tax_registration} for p in Party.objects.order_by('name')],
             'types':list(VoucherType.objects.values('id','name','base_kind','numbering','prefix','next_number','padding')),
             'products':[{'id':p.pk,'name':p.name,'unit':p.unit.name,'quantity':str(stock_balance(p)[0]),'serialised':p.serialised,'batchRequired':p.batch_required} for p in StockProduct.objects.select_related('unit').order_by('name')],
             'godowns':list(StockMaster.objects.filter(kind='godown').values('id','name')),
@@ -85,6 +87,36 @@ class VoucherEntry(AccountingAPIView):
     @transaction.atomic
     def post(self,request):
         access(request.user,write=True);book=Book.objects.select_for_update().get();p=request.data
+        if p.get('draftId') is not None:
+            require(type(p['draftId']) is int and p['draftId']>0,'Select a valid voucher draft.')
+        if p.get('action')=='save-draft':
+            require(p.get('kind') in KINDS,'Choose a voucher type.')
+            require(p.get('status') in {'optional','post-dated'},'Choose Optional or Post-Dated.')
+            when=day(p.get('date'));require(when>=book.start_date,'Voucher date is before cutover.')
+            state=p.get('formState')
+            require(isinstance(state,dict),'Enter valid voucher details.')
+            try:
+                encoded=json.dumps(state,allow_nan=False)
+                command=UUID(str(p.get('commandId')))
+            except (ValueError,TypeError):require(False,'Invalid draft data or command ID.')
+            require(len(encoded)<=131072,'Voucher draft is too large.')
+            if p.get('draftId'):
+                draft=VoucherDraft.objects.select_for_update().filter(pk=p['draftId'],status__in=['optional','post-dated']).first()
+                require(draft is not None,'This draft is no longer editable.')
+                draft.kind=p['kind'];draft.date=when;draft.status=p['status'];draft.payload=state
+                draft.save(update_fields=['kind','date','status','payload'])
+            else:
+                draft=VoucherDraft.objects.filter(command=command).first()
+                if draft:
+                    require(draft.actor_id==request.user.pk and draft.kind==p['kind'] and draft.status==p['status'] and draft.payload==state and draft.date==when,'This draft command was already used.')
+                else:
+                    draft=VoucherDraft.objects.create(command=command,kind=p['kind'],date=when,status=p['status'],payload=state,actor=request.user)
+            return Response({'id':draft.pk,'status':draft.status},status=201)
+        if p.get('action')=='cancel-draft':
+            draft=VoucherDraft.objects.select_for_update().filter(pk=p.get('draftId'),status__in=['optional','post-dated']).first()
+            require(draft is not None,'This draft is no longer available.')
+            draft.status='cancelled';draft.save(update_fields=['status'])
+            return Response({'id':draft.pk,'status':draft.status})
         if p.get('action')=='create-type':
             access(request.user,admin=True)
             require(p.get('baseKind') in KINDS,'Select a parent voucher type.')
@@ -102,18 +134,53 @@ class VoucherEntry(AccountingAPIView):
         if existing:
             require(existing.actor_id==request.user.pk and existing.digest==digest,'This voucher command was already used with different details.')
             return Response(existing.result,status=201)
+        draft=None
+        if p.get('draftId'):
+            draft=VoucherDraft.objects.select_for_update().filter(pk=p['draftId'],status__in=['optional','post-dated']).first()
+            require(draft is not None and draft.kind==p.get('kind'),'Select an available matching draft.')
+            if draft.status=='post-dated':
+                from django.utils import timezone
+                require(draft.date<=timezone.localdate(),'A post-dated voucher cannot be posted before its date.')
         kind=p.get('kind');require(kind in KINDS,'Choose a voucher type.')
         voucher_type=reference(VoucherType,p['voucherType'],base_kind=kind) if p.get('voucherType') else None
         when=day(p.get('date'));require(when>=book.start_date and (not book.closed_through or when>book.closed_through),'Voucher date is before cutover or in a closed period.')
         number=allocate_number(kind,voucher_type,p);mode=p.get('mode','item' if kind in {'invoice','bill'} else 'accounting')
         require(mode in {'item','accounting'},'Choose Item Invoice or Accounting Invoice.')
         common={**p,'number':number,'commandId':str(command),'currency':p.get('currency') or book.currency,'fx':p.get('fx') or '1','entryMode':mode,'annualInterestRate':p.get('annualInterestRate') or '0','notes':p.get('narration',''),'voucherType':voucher_type.pk if voucher_type else None}
+        effective=day(p['effectiveDate']) if p.get('effectiveDate') else when
+        require(effective==when or kind in {'transfer','payment','receipt','journal','invoice','bill','credit-note','debit-note'},'Effective dates apply to accounting vouchers.')
+        require(effective>=book.start_date and (not book.closed_through or effective>book.closed_through),'Effective date is before cutover or in a closed period.')
+        if effective!=when:
+            require(isinstance(p.get('voucherDetails') or {},dict),'Voucher details must be an object.')
+            details=dict(p.get('voucherDetails') or {})
+            details['effective']={'date':str(effective),'voucherDate':str(when)}
+            common.update(date=str(effective),voucherDetails=details)
         import re
         require(isinstance(common['currency'],str) and re.fullmatch('[A-Z]{3}',common['currency']),'Enter a three-letter currency.')
         if common['currency']!=book.currency:require(p.get('fx') not in (None,''),'Enter the transaction exchange rate explicitly.')
         if kind in {'stock-journal','physical','delivery','receipt-note'}:require(common['currency']==book.currency,'Stock-note rates use the company reporting currency.')
-        result={'number':number,'kind':kind};doc=None;entries=[]
+        result={'number':number,'kind':kind,'voucherType':voucher_type.pk if voucher_type else None};doc=None;entries=[]
         try:
+            if p.get('replaceId') is not None:
+                require(type(p['replaceId']) is int and p['replaceId']>0,'Select a valid original voucher.')
+                require(kind in {'transfer','payment','receipt','journal'} and not draft,
+                        'Only posted contra, payment, receipt and journal vouchers can be corrected here.')
+                original=Document.objects.select_for_update().filter(pk=p['replaceId'],kind=kind).first()
+                require(original is not None and not Document.objects.filter(reversal_of=original).exists(),
+                        'The original voucher is unavailable or already reversed.')
+                require(not original.source and not original.cost_category_id and not original.cost_centre_id
+                        and original.cash_class=='operating' and not original.allocations.exists(),
+                        'This voucher has linked details. Review and reverse it through its original workflow.')
+                if kind in {'transfer','payment','receipt'}:
+                    require(original.journal.count()==2,'Only simple two-line cash vouchers can be corrected here.')
+                reason=text(p.get('correctionReason'),500)
+                require(original.date>=book.start_date and (not book.closed_through or original.date>book.closed_through),
+                        'The original voucher is in a closed period.')
+                require(when>=original.date,'The replacement date cannot precede the original voucher.')
+                reversal=post({'kind':'reverse','commandId':str(uuid5(command,'correction-reversal')),
+                    'number':'REV-'+command.hex,'date':str(original.date),'currency':book.currency,'fx':'1',
+                    'document':original.pk,'notes':'Correction of '+original.number+': '+reason},request.user)
+                result['reversalDocument']=reversal.pk
             if kind in {'invoice','bill'}:
                 items,physical=invoice_lines(p,kind,mode)
                 common['items']=items
@@ -161,6 +228,8 @@ class VoucherEntry(AccountingAPIView):
             if doc:result.update(document=doc.pk,total=str(doc.total),currency=doc.currency)
             result['stockEntries']=entries
             VoucherSubmission.objects.create(command=command,digest=digest,result=result,actor=request.user)
+            if draft:
+                draft.status='posted';draft.result=result;draft.save(update_fields=['status','result'])
         except IntegrityError:
             from rest_framework.exceptions import ValidationError
             raise ValidationError('This voucher number or stock reference already exists. Reload before retrying.')
