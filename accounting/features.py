@@ -17,7 +17,7 @@ class Companies(AccountingAPIView):
         books = Book.all_objects.all()
         if not (request.user.is_superuser or request.user.effective_role=='admin'):
             books = books.filter(Q(pk=1)|Q(members__user=request.user)).distinct()
-        return Response(list(books.order_by('pk').values('id','company','currency','start_date','closed_through')))
+        return Response(list(books.order_by('pk').values('id','company','currency','start_date','closed_through','financial_year_start','company_details')))
 
     @transaction.atomic
     def post(self, request):
@@ -27,7 +27,21 @@ class Companies(AccountingAPIView):
         require(len(currency)==3 and currency.isascii() and currency.isupper() and currency.isalpha(), 'Enter a three-letter currency.')
         month=p.get('fiscalMonth',1)
         require(type(month) is int and 1<=month<=12, 'Fiscal month must be 1–12.')
-        book=Book.all_objects.create(company=text(p.get('company'),200),currency=currency,start_date=day(p.get('startDate')),fiscal_month=month,created_by=request.user)
+        name=text(p.get('company'),200)
+        require(not Book.all_objects.filter(company__iexact=name).exists(), 'A company with this name already exists.')
+        start=day(p.get('startDate'))
+        fiscal=day(p['financialYearStart']) if p.get('financialYearStart') else None
+        require(not fiscal or fiscal<=start, 'Books must begin on or after the financial year begins.')
+        details=p.get('details') or {}
+        require(isinstance(details,dict), 'Enter valid company details.')
+        clean={}
+        for key,limit in {'mailingName':200,'address':1000,'state':120,'country':120,'pincode':30,'telephone':50,'mobile':50,'fax':50,'email':254,'website':250,'currencySymbol':12,'currencyName':100}.items():
+            value=details.get(key,'')
+            require(isinstance(value,str) and len(value)<=limit, 'A company detail exceeds its field limit.')
+            clean[key]=value.strip()
+        clean['mailingName']=clean['mailingName'] or name
+        book=Book.all_objects.create(company=name,currency=currency,start_date=start,financial_year_start=fiscal,
+            company_details=clean,fiscal_month=fiscal.month if fiscal else month,created_by=request.user)
         token=_company.set(book.pk)
         try:
             for code,name,kind,cash in ACCOUNTS:

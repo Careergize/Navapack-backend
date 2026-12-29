@@ -35,6 +35,8 @@ class Book(models.Model):
     company = models.CharField(max_length=200)
     currency = models.CharField(max_length=3)
     start_date = models.DateField()
+    financial_year_start = models.DateField(null=True, blank=True)
+    company_details = models.JSONField(default=dict, blank=True)
     fiscal_month = models.PositiveSmallIntegerField(default=1)
     closed_through = models.DateField(null=True, blank=True)
     valuation = models.CharField(max_length=20, default='weighted-average')
