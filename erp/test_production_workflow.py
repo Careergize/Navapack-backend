@@ -63,7 +63,7 @@ class ProductionWorkflowTests(TestCase):
         self.client.force_authenticate(self.users['production_manager'])
         response = self.client.post(f'/api/erp/production-workflow/orders/{key}/approve/', {}, format='json')
         self.assertEqual(response.status_code, 400, response.data)
-        self.assertFalse(WorkflowJob.objects.exists())
+        self.assertEqual(WorkflowJob.objects.get().data['status'], 'PendingApproval')
         self.assertNotIn('salesOrderApproval', WorkflowOrder.objects.get().data)
 
     def prepare_quote(self, body):
@@ -187,8 +187,8 @@ class ProductionWorkflowTests(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         order = response.data
         self.assertEqual(order['status'], 'Draft')
-        self.assertEqual(order['jobCardIds'], [])
-        self.assertFalse(WorkflowJob.objects.exists())
+        self.assertEqual(order['jobCardIds'], [WorkflowJob.objects.get().data['id']])
+        self.assertEqual(WorkflowJob.objects.get().data['status'], 'PendingApproval')
         self.assertNotIn('generatedQuotationId', order)
         self.assertEqual(QuotationDraft.objects.count(), 1)
         key = order['id'].replace('wf-order-', '')
@@ -414,7 +414,7 @@ class ProductionWorkflowTests(TestCase):
         self.prepare_quote(self.body)
         response = self.client.post('/api/erp/production-workflow/orders/', self.body, format='json')
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertFalse(WorkflowJob.objects.exists())
+        self.assertEqual(response.data['jobCardIds'], [WorkflowJob.objects.get().data['id']])
         key = response.data['id'].replace('wf-order-', '')
         self.assertEqual(self.client.post(f'/api/erp/production-workflow/orders/{key}/allocate/', {}, format='json').status_code, 400)
         self.approve_order(response.data)
@@ -493,7 +493,7 @@ class ProductionWorkflowTests(TestCase):
         retried = self.client.post('/api/erp/production-workflow/orders/', body, format='json')
         self.assertEqual(retried.data['id'], saved['id'])
         self.assertEqual(WorkflowOrder.objects.count(), 1)
-        self.assertEqual(WorkflowJob.objects.count(), 0)
+        self.assertEqual(WorkflowJob.objects.count(), 1)
 
     def test_direct_order_without_quotation_is_saved_once_and_approved_normally(self):
         from .models import Customer
@@ -510,7 +510,10 @@ class ProductionWorkflowTests(TestCase):
         self.assertEqual(response.data['orderTotal'], 47.2)
         self.assertEqual(QuotationDraft.objects.count(), 0)
         self.assertEqual(Quotation.objects.count(), 0)
-        self.assertEqual(WorkflowJob.objects.count(), 0)
+        self.assertEqual(WorkflowJob.objects.count(), 1)
+        job = WorkflowJob.objects.get()
+        self.assertEqual(response.data['jobCardIds'], [job.data['id']])
+        self.assertEqual(job.data['status'], 'PendingApproval')
         retry = self.client.post('/api/erp/production-workflow/orders/', body, format='json')
         self.assertEqual(retry.data['id'], response.data['id'])
         self.assertEqual(WorkflowOrder.objects.count(), 1)

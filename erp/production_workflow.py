@@ -408,6 +408,8 @@ class Orders(APIView):
                       orderTotal=order_total, entryRequest=original,
                       createdBy=request.user.pk, persistedWorkflow=True)
         order.data = stored; order.save(update_fields=['data'])
+        if any(item['fulfillmentSource'] == 'manufacturing' for item in data['items']):
+            allocate(order, request.user)
 
         return Response(order.data, status=201)
 
@@ -426,6 +428,9 @@ class ApproveOrder(APIView):
             return Response(order.data)
         if order.data.get('status') in ('Cancelled', 'Completed', 'Dispatched'):
             fail('Closed Sales Orders cannot be approved.')
+        for item in order.data['items']:
+            if item['fulfillmentSource'] == 'manufacturing':
+                validate_existing_manufacturing_item(item)
         order.data.update(status='Approved', salesOrderApproval={'approvedBy': request.user.get_full_name() or request.user.username,
                           'approvedById': request.user.pk, 'approvedAt': timezone.now().isoformat()})
         order.save(update_fields=['data', 'updated_at'])
@@ -491,6 +496,8 @@ class JobAction(APIView):
         if action == 'costing' and request.user.effective_role not in ('admin', 'accounts', 'receptionist', 'production_manager'):
             raise PermissionDenied('Sales, Accounts or Production Manager must prepare costing.')
         job = serializers.PrimaryKeyRelatedField(queryset=WorkflowJob.objects.select_for_update()).run_validation(pk)
+        if action in ('approve', 'issue') and job.order_id and not job.order.data.get('salesOrderApproval'):
+            fail('Approve the linked Sales Order before approving or issuing its Job Card.')
         if job.source_confirmed_revision_id is not None or job.control_revisions.exists():
             error = APIException('Controlled Job Cards require controlled commands; approval and issue policy are not configured.')
             error.status_code = 409
