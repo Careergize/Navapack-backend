@@ -119,18 +119,21 @@ class QuotationTests(APITestCase):
         from pypdf import PdfReader
         self.payload.pop('taxRate')
         self.payload.pop('taxMode')
-        self.payload['lines'] = [{'description': 'Bag', 'group': '', 'specifications': '', 'quantity': '1', 'unit': 'pcs', 'unitPrice': '100', 'led': {'selectedAmount': '10', 'vatOnLED': True}}]
+        self.payload['lines'] = [{'description': 'Bag', 'group': '', 'specifications': '', 'quantity': '1', 'unit': 'pcs', 'unitPrice': '1250000', 'led': {'selectedAmount': '10', 'vatOnLED': True}}]
         pk = self.create_quote(False)
         document = self.client.get(f'/api/erp/quotations/{pk}/').data['document']
         self.assertEqual(document['totals']['tax'], '0.00')
         self.assertNotIn('led', document['totals'])
         self.assertNotIn('led', document['lines'][0])
         self.assertNotIn('ledSnapshot', document['lines'][0])
-        self.assertEqual(document['totals']['total'], '100.00')
+        self.assertEqual(document['totals']['total'], '1250000.00')
         pdf = self.client.get(f'/api/erp/quotations/{pk}/pdf/')
         text = ' '.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf.content)).pages)
         self.assertNotIn('VAT', text)
         self.assertNotIn('LED', text)
+        self.assertIn('UGX 1,250,000', text)
+        self.assertIn('Uganda shillings only.', text)
+        self.assertNotIn('Proforma Invoice', text)
 
     def test_extracts_persisted_order_contact_and_line_details(self):
         from erp.models import Customer, Product, SalesOrder, SalesOrderLine

@@ -23,7 +23,9 @@ class PurchaseTests(TestCase):
     def test_finished_item_creation_requires_permission_and_creates_no_stock_receipt(self):
         url = '/api/erp/finished-stock/'
         payload = {'requestId': str(uuid.uuid4()), 'name': 'New variant', 'category': 'packing', 'unit': 'kg',
-                   'opening_date': timezone.localdate().isoformat()}
+                   'opening_date': timezone.localdate().isoformat(), 'size': '25 cm', 'brand': 'Nava',
+                   'packing_size': '100 bags', 'average_weight': '0.040', 'total_kg': '4.000',
+                   'selling_price_ugx': '1250', 'selling_price_per_kg_ugx': '31250'}
         self.assertEqual(self.client.post(url, payload, format='json').status_code, 403)
         self.user.user_permissions.add(Permission.objects.get(content_type__app_label='erp', codename='add_finishedstockitem'))
         self.client.force_authenticate(get_user_model().objects.get(pk=self.user.pk))
@@ -31,7 +33,13 @@ class PurchaseTests(TestCase):
         self.assertEqual(saved.status_code, 201, saved.data)
         self.assertEqual(saved.data['openingStock'], 0)
         self.assertEqual(self.client.post(url, payload, format='json').data['id'], saved.data['id'])
-        self.assertEqual(self.client.get(url).data['receipts'], [])
+        catalog = self.client.get(url).data
+        self.assertEqual(catalog['receipts'], [])
+        item = next(row for row in catalog['products'] if row['id'] == saved.data['id'])
+        self.assertEqual(item['averageWeight'], 0.04)
+        self.assertEqual(item['totalKg'], 4)
+        self.assertEqual(item['sellingPriceUgx'], 1250)
+        self.assertEqual(item['sellingPricePerKgUgx'], 31250)
         self.assertEqual(self.client.post(url, {**payload, 'requestId': str(uuid.uuid4())}, format='json').status_code, 400)
 
     def test_save_reload_total_and_safe_retry(self):

@@ -22,6 +22,11 @@ class FinishedStockInput(serializers.Serializer):
     brand = serializers.CharField(max_length=100, allow_blank=True, default='')
     packing_size = serializers.CharField(max_length=100, allow_blank=True, default='')
 
+    average_weight = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
+    total_kg = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
+    selling_price_ugx = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
+    selling_price_per_kg_ugx = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
+
     def validate_opening_date(self, value):
         if value > timezone.localdate():
             raise serializers.ValidationError('Opening date cannot be in the future.')
@@ -32,6 +37,10 @@ def item_data(item):
     return {**item.reference, 'id': item.pk, 'itemDetails': item.name, 'category': item.category,
             'subgroup': item.subgroup, 'customer': item.customer, 'size': item.size, 'brand': item.brand,
             'packingSize': item.packing_size, 'unit': item.unit,
+            'averageWeight': float(item.average_weight) if item.average_weight is not None else None,
+            'totalKg': float(item.total_kg) if item.total_kg is not None else None,
+            'sellingPriceUgx': float(item.selling_price_ugx) if item.selling_price_ugx is not None else None,
+            'sellingPricePerKgUgx': float(item.selling_price_per_kg_ugx) if item.selling_price_per_kg_ugx is not None else None,
             'openingStock': None if item.opening_stock is None else float(item.opening_stock),
             'openingDate': item.opening_date.isoformat(),
             **({} if item.reference else {'sourceSheet': 'Purchase entry', 'sourceRow': 0, 'sourceCustomer': '',

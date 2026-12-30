@@ -36,9 +36,15 @@ def build_pdf(document, approved=False):
         return result
 
     d = document
+    currency = d['currency']
+
+    def price_text(value, precision=2):
+        amount = f'{Decimal(value):,.{precision}f}'.rstrip('0').rstrip('.')
+        return f'{currency} {amount}'
+
     company, customer = d['company'], d['customer']
     story = []
-    title = 'Sales Quotation / Proforma Invoice'
+    title = d['documentType']
     story.append(table([[p(title, center)]], [width]))
     logo = Path(settings.QUOTATION_LOGO_PATH)
     company_block = []
@@ -49,7 +55,7 @@ def build_pdf(document, approved=False):
         image.hAlign = 'LEFT'
         company_block.extend([image, Spacer(1, 4 * mm)])
     company_block.extend([p(company['tradingName'], bold), p(f"(REGD. NAME: {company['legalName']})", small), p(company['address']), p(f"Mob: {company['telephone']}"), p(company['email']), p(f"TIN: {company['tin']}", bold)])
-    meta = [p(f"Date: {display_date(d['date'])}"), p(f"No: {d['number']}  / Rev {d['revision']}", bold), p(f"Validity: {d['validityDays']} days"), p(f"Delivery: {str(d['deliveryDays']) + ' days' if 'deliveryDays' in d else d['terms']['deliveryPeriod'] or 'To be agreed'}"), Spacer(1, 5 * mm), p('To:', bold), p(customer['name'], bold), p(customer['billingAddress']), Spacer(1, 3 * mm), p(f"ATTN: {customer['contactPerson']}", bold), p(f"Phone: {customer['telephone']}"), p(f"Email: {customer['email']}")]
+    meta = [p(f"Date: {display_date(d['date'])}"), p(f"No: {d['number']}  / Rev {d['revision']}", bold), p(f"Validity: {d['validityDays']} days"), *([p(f"Delivery: {d['deliveryDays']} days")] if 'deliveryDays' in d else []), Spacer(1, 5 * mm), p('To:', bold), p(customer['name'], bold), p(customer['billingAddress']), Spacer(1, 3 * mm), p(f"ATTN: {customer['contactPerson']}", bold), p(f"Phone: {customer['telephone']}"), p(f"Email: {customer['email']}")]
     story.append(table([[company_block, meta]], [width * .54, width * .46]))
     if not approved:
         story.append(table([[p('DRAFT - NOT APPROVED FOR SENDING', center)]], [width]))
@@ -63,9 +69,7 @@ def build_pdf(document, approved=False):
         desc += [p(line['description'], bold)]
         if line['specifications']:
             desc.append(p(line['specifications'], small))
-        price = f"{Decimal(line['unitPrice']):,.6f}".rstrip('0')
-        price = price + '00' if price.endswith('.') else price + '0' if len(price.rsplit('.', 1)[-1]) == 1 else price
-        rows.append([p(index), desc, p(format(Decimal(line['quantity']).normalize(), 'f'), right), p(line['unit']), p(price, right), p(f"{money(Decimal(line['quantity']) * Decimal(line['unitPrice'])):,.2f}", right)])
+        rows.append([p(index), desc, p(format(Decimal(line['quantity']).normalize(), 'f'), right), p(line['unit']), p(price_text(line['unitPrice'], 6), right), p(price_text(money(Decimal(line['quantity']) * Decimal(line['unitPrice']))), right)])
     items = table(rows, [width * ratio for ratio in [.065, .385, .09, .08, .17, .21]])
     items.repeatRows = 1
     story.append(items)
@@ -76,13 +80,16 @@ def build_pdf(document, approved=False):
         summary_fields += [('Taxable amount', 'taxableAmount'), (f"VAT {d['taxRate']}% ({d['taxMode']} pricing)", 'tax')]
     summary_fields.append(('Total Amount', 'total'))
     for label, key in summary_fields:
-        summary.append(table([[p(label, bold if key == 'total' else normal), p(f"{Decimal(totals[key]):,.2f}", right)]], [width * .79, width * .21]))
+        summary.append(table([[p(label, bold if key == 'total' else normal), p(price_text(totals[key]), right)]], [width * .79, width * .21]))
     total = Decimal(totals['total'])
     if totals.get('led'):
-        summary.insert(-1, table([[p('LED', normal), p(f"{Decimal(totals['led']):,.2f}", right)]], [width * .79, width * .21]))
+        summary.insert(-1, table([[p('LED', normal), p(price_text(totals['led']), right)]], [width * .79, width * .21]))
     whole = int(total)
     cents = int((total - whole) * 100)
-    words = num2words(whole).capitalize() + (f' and {cents:02d}/100' if cents else '') + f" {d['currency']} only."
+    currency_words = ('Uganda shilling' if whole == 1 else 'Uganda shillings') if currency == 'UGX' else currency
+    fraction = f' and {num2words(cents)} {"cent" if cents == 1 else "cents"}' if cents else ''
+    whole_words = num2words(whole).replace(',', '').capitalize()
+    words = f'{whole_words} {currency_words}{fraction} only.'
     summary.append(table([[p('Amount in Words: ' + words, bold)]], [width]))
     story.append(KeepTogether(summary))
     bank_block = [p('Bank Details', center)]
