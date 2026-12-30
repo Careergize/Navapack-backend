@@ -32,6 +32,60 @@ class DraftPersistenceTests(APITestCase):
         self.assertEqual(record['editor_data']['lines'][0]['productId'], 'frontend-product-1')
         self.assertEqual(record['editor_data']['lines'][0]['lineTotal'], '1200000.00')
 
+    def test_planned_wip_product_is_reusable_and_can_be_updated_in_stock(self):
+        from erp.models import SharedEntry, Unit
+
+        Unit.objects.get_or_create(code='kg', defaults={'name': 'Kilogram'})
+        line = self.payload['lines'][0]
+        body = {'requestId': str(uuid4()), 'quotationId': self.payload['id'], 'lineId': line['id'],
+                'code': 'Quote film', 'unit': 'kg', 'stage': 'Planned', 'group': 'Reprocessed',
+                'date': self.payload['date'], 'size': '40 cm', 'grade': 'Blue', 'finish': 'Matte',
+                'customer': 'Sample buyer', 'remarks': 'Artwork pending'}
+        url = '/api/erp/quotation-wip-products/'
+        saved = self.client.post(url, body, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertEqual(self.client.post(url, body, format='json').data, saved.data)
+        self.assertEqual(self.client.get(url).data, [saved.data])
+        entry = SharedEntry.objects.get(pk='work-in-progress')
+        row, = entry.content
+        self.assertEqual(row['quantity'], '')
+        self.assertEqual(row['cop'], '')
+        self.assertEqual(row['remarks'], body['remarks'])
+        self.assertEqual(row['quotationSource']['lineId'], line['id'])
+        self.assertFalse(self.client.get('/api/erp/finished-stock/').data['receipts'])
+
+        line.pop('productId')
+        line.update(type='custom', wipId=row['id'], unit='kg')
+        result = self.save()
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(result.data['editor_data']['lines'][0]['wipId'], row['id'])
+        result = self.client.put('/api/erp/shared-entries/work-in-progress/', {
+            'content': [{**row, 'stage': 'Printing', 'quantity': '12.5'}],
+            'commandId': str(uuid4()), 'expectedVersion': entry.version,
+        }, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(self.client.get(url).data[0]['stage'], 'Printing')
+
+    def test_finished_product_from_quote_reloads_with_details_and_no_receipt(self):
+        line = self.payload['lines'][0]
+        saved = self.client.post('/api/erp/finished-stock/', {
+            'requestId': str(uuid4()), 'quotationId': self.payload['id'], 'quotationLineId': line['id'],
+            'name': 'Finished quote film', 'category': 'packing', 'unit': 'ctn', 'size': '40 cm',
+            'brand': 'Nava', 'packing_size': '10 rolls', 'customer': 'Sample buyer', 'subgroup': 'Film',
+            'average_weight': '2.5', 'total_kg': '25',
+        }, format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertEqual(saved.data['openingStock'], 0)
+        self.assertIsNone(saved.data['sellingPriceUgx'])
+        self.assertEqual(saved.data['quotationSource']['lineId'], line['id'])
+        self.assertEqual(saved.data['dataNotes'], [])
+        stock = self.client.get(f"/api/erp/finished-stock/items/{saved.data['id']}/").data
+        self.assertEqual(stock['product']['subgroup'], 'Film')
+        self.assertEqual(stock['product']['customer'], 'Sample buyer')
+        self.assertEqual(stock['product']['totalKg'], 25)
+        self.assertEqual(stock['settings']['averageWeight'], 2.5)
+        self.assertFalse(self.client.get('/api/erp/finished-stock/').data['receipts'])
+
     def test_save_edits_same_row_with_version_and_rejects_stale_edit(self):
         self.assertEqual(self.save().status_code, 201)
         self.payload['salesRepresentative'] = 'Updated rep'

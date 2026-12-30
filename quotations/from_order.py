@@ -60,7 +60,7 @@ def create_order_quotation(order, user, template=None):
         },
         'lines': [{
             'id': str(uuid4()), 'type': 'custom' if item['fulfillmentSource'] == 'manufacturing' else 'stock',
-            **{target: item[source] for target, source in (('productId', 'itemId'), ('modelId', 'modelId'), ('modelRevision', 'modelRevision'), ('led', 'led'), ('ledSnapshot', 'ledSnapshot')) if item.get(source) is not None},
+            **{target: item[source] for target, source in (('productId', 'itemId'), ('wipId', 'wipId'), ('modelId', 'modelId'), ('modelRevision', 'modelRevision'), ('led', 'led'), ('ledSnapshot', 'ledSnapshot')) if item.get(source) is not None},
             'description': item['itemName'], 'group': '', 'specifications': item.get('specifications', ''),
             'quantity': item['quantity'], 'unit': item['unit'], 'unitPrice': item['unitPrice'],
         } for item in data['items']],

@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from .models import FinishedStockItem, SharedEntry, EntryRevision, Unit
 from .finished_stock import item_data
-from .finished_cop import shared, reference_settings
+from .finished_cop import shared, product_settings
 from .shared_entries import permitted, role, canonical, validate_content
 
 
@@ -27,6 +27,8 @@ class ItemFields(serializers.Serializer):
     unit = serializers.CharField(max_length=30)
     openingStock = serializers.DecimalField(source='opening_stock', max_digits=20, decimal_places=6, min_value=0, allow_null=True)
     openingDate = serializers.DateField(source='opening_date')
+    totalKg = serializers.DecimalField(source='total_kg', max_digits=20, decimal_places=6, min_value=0,
+                                       allow_null=True, required=False)
 
 
 def can_edit(user):
@@ -61,7 +63,7 @@ class FinishedStockEditor(APIView):
     def get(self, request, pk):
         if not can_edit(request.user): raise PermissionDenied('Your account cannot edit finished goods.')
         item = get_object_or_404(FinishedStockItem, pk=pk)
-        settings = shared('finished-cop-settings', {}).get(pk, reference_settings().get(pk, {}))
+        settings = product_settings(item_data(item), shared('finished-cop-settings', {}))
         return Response(payload(item, settings, request.user))
 
     @transaction.atomic
@@ -70,7 +72,7 @@ class FinishedStockEditor(APIView):
         item = get_object_or_404(FinishedStockItem.objects.select_for_update(), pk=pk)
         settings_entry = SharedEntry.objects.select_for_update().filter(pk='finished-cop-settings').first()
         all_settings = dict(settings_entry.content if settings_entry else {})
-        previous = payload(item, all_settings.get(pk, reference_settings().get(pk, {})), request.user)
+        previous = payload(item, product_settings(item_data(item), all_settings), request.user)
         if request.data.get('token') != previous['token']:
             return Response({'detail':'This item changed after the popup opened. Close and reopen Edit to load the latest values.'}, status=409)
         form = ItemFields(data=request.data.get('product'))

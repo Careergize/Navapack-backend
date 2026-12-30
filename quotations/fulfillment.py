@@ -88,7 +88,7 @@ def create_fulfillment(quote, manager, required_date=None):
         item['totalPrice'] = float((Decimal(line['quantity']) * Decimal(line['unitPrice'])).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
         if line.get('estimateId'):
             item.update(quotationCostEstimateId=line['estimateId'], quotationCostEstimateRevision=line.get('estimateRevision'))
-        for target, source in (('itemId', 'productId'), ('modelId', 'modelId'), ('modelRevision', 'modelRevision'), ('ledSnapshot', 'ledSnapshot'), ('estimateId', 'estimateId')):
+        for target, source in (('itemId', 'productId'), ('wipId', 'wipId'), ('modelId', 'modelId'), ('modelRevision', 'modelRevision'), ('ledSnapshot', 'ledSnapshot'), ('estimateId', 'estimateId')):
             if source in line:
                 item[target] = deepcopy(line[source])
         if line['type'] == 'custom':

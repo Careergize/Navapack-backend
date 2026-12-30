@@ -85,6 +85,14 @@ class ApprovalFulfillmentTests(APITestCase):
     def test_mixed_order_creates_job_for_all_quotation_lines(self):
         custom = self.custom_line()
         custom.pop('productId')
+        self.client.force_authenticate(self.owner)
+        wip = self.client.post('/api/erp/quotation-wip-products/', {
+            'requestId': str(uuid4()), 'quotationId': self.payload['id'], 'lineId': custom['id'],
+            'code': 'WIP custom bag', 'unit': custom['unit'], 'group': 'Virgin', 'stage': 'Planned',
+            'date': self.payload['date'], 'finishedProductId': self.stock.pk,
+        }, format='json')
+        self.assertEqual(wip.status_code, 201, wip.data)
+        custom['wipId'] = wip.data['id']
         self.payload['lines'].append(custom)
         self.submit()
         response = self.approve(required_date=self.due)
@@ -93,6 +101,10 @@ class ApprovalFulfillmentTests(APITestCase):
         self.assertEqual(len(job.data['manufacturingItems']), 2)
         child = job.data['manufacturingItems'][0]
         self.assertEqual(child['product'], 'New custom bag')
+        self.assertEqual(child['wipId'], wip.data['id'])
+        order_line = WorkflowOrder.objects.get().data['items'][1]
+        self.assertEqual(order_line['fulfillmentSource'], 'manufacturing')
+        self.assertEqual(order_line['wipId'], wip.data['id'])
         self.assertEqual(child['requiredDate'], self.due)
         self.assertEqual(child['status'], 'Approved')
         self.assertEqual(self.approve(required_date=self.due).status_code, 200)

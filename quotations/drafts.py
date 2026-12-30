@@ -25,6 +25,7 @@ class DraftLineSerializer(LineSerializer):
     ledSnapshot = serializers.JSONField(required=False)
     id = serializers.UUIDField()
     type = serializers.ChoiceField(choices=['stock', 'custom'])
+    wipId = serializers.CharField(max_length=200, required=False)
     productId = serializers.CharField(max_length=100, required=False)
     modelId = serializers.CharField(max_length=100, required=False)
     modelRevision = serializers.IntegerField(min_value=1, required=False)
@@ -34,6 +35,9 @@ class DraftLineSerializer(LineSerializer):
     unitId = serializers.IntegerField(min_value=1, required=False)
 
     def validate(self, data):
+        if data.get('wipId'):
+            if data['type'] != 'custom' or data.get('productId'):
+                raise serializers.ValidationError('A WIP variant belongs to a manufacturing line.')
         if 'unitId' in data:
             data['unit_id'] = data['unitId']
         data = super().validate(data)
@@ -52,6 +56,16 @@ class DraftContentSerializer(DocumentSerializer):
     customer = DraftCustomerSerializer()
     company = DraftCompanySerializer()
     lines = DraftLineSerializer(many=True, allow_empty=True, max_length=100)
+
+    def validate(self, data):
+        wip_lines = [line for line in data['lines'] if line.get('wipId')]
+        if wip_lines:
+            from erp.models import SharedEntry
+            rows = SharedEntry.objects.filter(pk='work-in-progress').values_list('content', flat=True).first() or []
+            units = {row['id']: row['unit'] for row in rows}
+            if any(units.get(line['wipId']) != line['unit'] for line in wip_lines):
+                raise serializers.ValidationError('Select a saved WIP variant and its recorded unit.')
+        return super().validate(data)
 
 
 def draft_data(draft):

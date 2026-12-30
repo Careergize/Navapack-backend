@@ -9,6 +9,7 @@ from accounts.management_api import RoleViewSet, ManagedUserViewSet
 from erp.views import CustomerViewSet, SupplierViewSet, ProductViewSet, SalesOrderViewSet, JobCardViewSet, UnitViewSet, health
 from quotations.views import QuotationViewSet
 from quotations.drafts import QuotationDraftViewSet
+from quotations.wip_products import QuotationWipProducts
 from erp.purchases import PurchaseOrderViewSet
 from erp.finished_stock import FinishedStockSnapshot
 from erp.wip_transfer import WipTransfer
@@ -76,6 +77,7 @@ urlpatterns = [
     path('production-workflow/jobs/', workflow.Jobs.as_view()),
     path('production-workflow/jobs/<int:pk>/<str:action>/', workflow.JobAction.as_view()),
     path('finished-stock/', FinishedStockSnapshot.as_view()),
+    path('quotation-wip-products/', QuotationWipProducts.as_view()),
     path('work-in-progress/transfers/', WipTransfer.as_view()),
     path('finished-stock/corrections/', FinishedStockCorrection.as_view()),
     path('finished-stock/cop/', FinishedCOP.as_view()),

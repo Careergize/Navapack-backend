@@ -1,3 +1,4 @@
+from decimal import Decimal
 import hashlib
 import json
 from django.db import transaction
@@ -12,20 +13,29 @@ from .models import FinishedStockItem, PurchaseOrderLine, GoodsReceivedLine, Sha
 
 class FinishedStockInput(serializers.Serializer):
     requestId = serializers.UUIDField()
+    quotationId = serializers.UUIDField(required=False)
+    quotationLineId = serializers.UUIDField(required=False)
     name = serializers.CharField(max_length=250)
     category = serializers.ChoiceField(choices=FinishedStockItem._meta.get_field('category').choices)
     unit = serializers.CharField(max_length=30)
-    opening_date = serializers.DateField()
+    opening_date = serializers.DateField(required=False)
     subgroup = serializers.CharField(max_length=200, allow_blank=True, default='')
     customer = serializers.CharField(max_length=200, allow_blank=True, default='')
     size = serializers.CharField(max_length=100, allow_blank=True, default='')
     brand = serializers.CharField(max_length=100, allow_blank=True, default='')
     packing_size = serializers.CharField(max_length=100, allow_blank=True, default='')
 
-    average_weight = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
+    average_weight = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=Decimal('0.000001'), required=False)
     total_kg = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
     selling_price_ugx = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
     selling_price_per_kg_ugx = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0, required=False)
+
+    def validate(self, data):
+        if ('quotationId' in data) != ('quotationLineId' in data):
+            raise serializers.ValidationError('Provide both the quotation and line references.')
+        if 'quotationId' not in data and 'opening_date' not in data:
+            raise serializers.ValidationError({'opening_date': 'Enter the opening date.'})
+        return data
 
     def validate_opening_date(self, value):
         if value > timezone.localdate():
@@ -34,7 +44,9 @@ class FinishedStockInput(serializers.Serializer):
 
 
 def item_data(item):
-    return {**item.reference, 'id': item.pk, 'itemDetails': item.name, 'category': item.category,
+    return {'sourceSheet': 'Manual entry', 'sourceRow': 0, 'sourceCustomer': '',
+            'customerInherited': False, 'sourceUnit': item.unit, 'sourceClosingStock': None, 'dataNotes': [],
+            **item.reference, 'id': item.pk, 'itemDetails': item.name, 'category': item.category,
             'subgroup': item.subgroup, 'customer': item.customer, 'size': item.size, 'brand': item.brand,
             'packingSize': item.packing_size, 'unit': item.unit,
             'averageWeight': float(item.average_weight) if item.average_weight is not None else None,
@@ -42,9 +54,7 @@ def item_data(item):
             'sellingPriceUgx': float(item.selling_price_ugx) if item.selling_price_ugx is not None else None,
             'sellingPricePerKgUgx': float(item.selling_price_per_kg_ugx) if item.selling_price_per_kg_ugx is not None else None,
             'openingStock': None if item.opening_stock is None else float(item.opening_stock),
-            'openingDate': item.opening_date.isoformat(),
-            **({} if item.reference else {'sourceSheet': 'Purchase entry', 'sourceRow': 0, 'sourceCustomer': '',
-               'customerInherited': False, 'sourceUnit': item.unit, 'sourceClosingStock': None, 'dataNotes': []})}
+            'openingDate': item.opening_date.isoformat()}
 
 
 def item_label(item):
@@ -75,7 +85,19 @@ class FinishedStockSnapshot(APIView):
         serializer.is_valid(raise_exception=True)
         values = dict(serializer.validated_data)
         item_id = f"finished-{values.pop('requestId')}"
+        quotation_id = values.pop('quotationId', None)
+        line_id = values.pop('quotationLineId', None)
+        if quotation_id:
+            if not request.user.has_perm('quotations.add_quotation'):
+                raise PermissionDenied('Quotation editing permission is required.')
+            from quotations.models import QuotationDraft
+            draft = QuotationDraft.objects.filter(pk=quotation_id).first()
+            if draft and (draft.created_by_id != request.user.pk or draft.editor_data.get('deletedAt')):
+                raise PermissionDenied('This quotation cannot accept a finished product.')
+            values['reference'] = {'quotationSource': {'quotationId': str(quotation_id), 'lineId': str(line_id),
+                                                       'createdBy': str(request.user.pk)}}
         item = FinishedStockItem.objects.filter(pk=item_id).first()
+        values.setdefault('opening_date', item.opening_date if item else timezone.localdate())
         if item:
             if any(getattr(item, field) != value for field, value in values.items()):
                 raise serializers.ValidationError('This creation request was already saved with different details.')

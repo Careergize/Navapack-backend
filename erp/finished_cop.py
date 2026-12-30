@@ -19,6 +19,13 @@ def reference_settings():
     return json.loads(Path(__file__).with_name('finished_cop_reference.json').read_text(encoding='utf-8'))
 
 
+def product_settings(product, overrides):
+    defaults = {key: product[field] for key, field in (
+        ('averageWeight', 'averageWeight'), ('unitPrice', 'sellingPriceUgx'),
+    ) if product[field] is not None}
+    return {**defaults, **overrides.get(product['id'], reference_settings().get(product['id'], {}))}
+
+
 def shared(key, default):
     entry = SharedEntry.objects.filter(pk=key).first()
     return entry.content if entry else default
@@ -88,6 +95,6 @@ class FinishedCOP(APIView):
         rows = []
         for product in snapshot['products']:
             quantity = None if product['openingStock'] is None or product['openingDate'] > as_of else Decimal(str(product['openingStock'])) + deltas.get((product['id'], product['unit']), Decimal(0))
-            settings = overrides.get(product['id'], reference_settings().get(product['id'], {}))
+            settings = product_settings(product, overrides)
             rows.append({'productId': product['id'], 'settings': settings, **calculate_cop(quantity, product['unit'], settings, rate)})
         return Response({'date': as_of, 'currency': 'UGX', 'usdRate': rate, 'rows': rows})

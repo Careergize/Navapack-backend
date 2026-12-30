@@ -231,6 +231,8 @@ def validate_content(key, content, previous, user):
         require(set(old_entries) <= set(entries), 'Retain existing work in progress records.')
         for entry in entries.values():
             old = old_entries.get(entry['id'], {})
+            if 'quotationSource' in old:
+                require(entry.get('quotationSource') == old['quotationSource'], 'Retain the source quotation reference.')
             transfers = old.get('transfers', [])
             require(entry.get('transfers', []) == transfers, 'Use the WIP transfer action to post completed stock.')
             if transfers:

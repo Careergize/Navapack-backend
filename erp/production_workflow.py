@@ -185,6 +185,7 @@ def allocate(order, user, source=None, request_id=None):
         children.append({'id': 'wf-item-' + str(uuid4()), 'parentJobCardId': parent_id, 'jobCardNumber': '',
                          **({'salesOrderId': source['id'], 'salesOrderItemId': item['id'], 'salesOrderNumber': source['orderNumber']} if order else {'origin': 'production_for_stock'}),
                          **({'finishedProductId': item['itemId']} if item.get('itemId') else {}),
+                         **({'wipId': item['wipId']} if item.get('wipId') else {}),
                          'customerName': source['customerName'], 'product': item['itemName'], **model_ref,
                          **({'costingMixing': mixing_snapshot} if mixing_snapshot else {}),
                          'modelName': model['name'], 'qty': item['quantity'], 'unit': item['unit'],
