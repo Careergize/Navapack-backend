@@ -47,7 +47,7 @@ def dated(value):
 
 
 def validate_client_details(details):
-    keys = {'costCurrency', 'costBreakdown', 'stageSettings', 'manualReference', 'itemCode', 'batchLot', 'routingRemarks', 'resinGrade',
+    keys = {'costingMixId', 'costCurrency', 'costBreakdown', 'stageSettings', 'manualReference', 'itemCode', 'batchLot', 'routingRemarks', 'resinGrade',
             'additives', 'mixingRatio', 'mixingInstructions', 'sizeThickness', 'colour',
             'otherSettings', 'productionInstructions', 'preparedBy', 'preparedDate',
             'checkedBy', 'checkedDate', 'additionalNotes', 'qualityCheck', 'dispatchInstructions'}
@@ -595,6 +595,14 @@ class JobAction(APIView):
                         child[key] = change[key]
                 if 'clientDetails' in change:
                     details = validate_client_details(change['clientDetails'])
+                    mix_id = details.get('costingMixId')
+                    if mix_id:
+                        mixing = SharedEntry.objects.filter(key='costing-mixing').first()
+                        if not mixing or not any(row.get('id') == mix_id for row in mixing.content):
+                            fail('Select a saved Costing product mix.')
+                        bound_mix = (child.get('costingMixing') or {}).get('mix', {}).get('id')
+                        if bound_mix and bound_mix != mix_id:
+                            fail('The production recipe is bound to a different costing mix.')
                     stage_ids = {stage['id'] for stage in child.get('productionStages', [])}
                     if set(details.get('stageSettings', {})) - stage_ids:
                         fail('Department settings must reference a saved routing step.')

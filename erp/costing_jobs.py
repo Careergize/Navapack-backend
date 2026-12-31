@@ -39,6 +39,10 @@ def costing_job_recipe(item):
              'recipeMode': 'quantities', 'recipe': recipe}
     snapshot = {'mix': deepcopy(mix), 'version': entry.version, 'basis': basis, 'productionModel': deepcopy(model),
                 'outputKG': float(output), 'materialLinks': deepcopy(mappings)}
+    prices = SharedEntry.objects.select_for_update().filter(key='product-prices').first()
+    price = next((row for row in prices.content if row.get('mixId') == mix['id']), None) if prices else None
+    if price:
+        snapshot.update(priceRecord=deepcopy(price), priceVersion=prices.version)
     return model, snapshot
 
 
