@@ -46,6 +46,43 @@ def dated(value):
         fail('Enter a valid date.')
 
 
+def validate_client_details(details):
+    keys = {'costCurrency', 'costBreakdown', 'stageSettings', 'manualReference', 'itemCode', 'batchLot', 'routingRemarks', 'resinGrade',
+            'additives', 'mixingRatio', 'mixingInstructions', 'sizeThickness', 'colour',
+            'otherSettings', 'productionInstructions', 'preparedBy', 'preparedDate',
+            'checkedBy', 'checkedDate', 'additionalNotes', 'qualityCheck', 'dispatchInstructions'}
+    if not isinstance(details, dict) or set(details) - keys or any(
+            not isinstance(value, str) or len(value) > 2000 for key, value in details.items() if key not in ('costBreakdown', 'stageSettings')):
+        fail('Enter valid client Job Card details.')
+    settings = details.get('stageSettings', {})
+    if not isinstance(settings, dict) or len(settings) > 50:
+        fail('Invalid department settings.')
+    for stage_id, setting in settings.items():
+        if (not isinstance(stage_id, str) or not stage_id or len(stage_id) > 150 or not isinstance(setting, dict)
+                or set(setting) - {'sizeThickness', 'colour', 'otherSettings', 'instructions'}
+                or any(not isinstance(value, str) or len(value) > 2000 for value in setting.values())):
+            fail('Invalid department settings.')
+    if details.get('costCurrency', '') not in ('', 'UGX', 'USD'):
+        fail('Select a supported costing currency.')
+    breakdown = details.get('costBreakdown', {})
+    if not isinstance(breakdown, dict) or set(breakdown) - {'raw', 'processing', 'packing'}:
+        fail('Invalid cost breakdown.')
+    for row in breakdown.values():
+        if not isinstance(row, dict) or set(row) - {'material', 'labour', 'power', 'other', 'remarks'}:
+            fail('Invalid cost head.')
+        for key, value in row.items():
+            if not isinstance(value, str) or len(value) > 2000:
+                fail('Invalid cost breakdown value.')
+            if key != 'remarks' and value:
+                number(value)
+    if any(any(row.get(key) for key in ('material', 'labour', 'power', 'other')) for row in breakdown.values()) and not details.get('costCurrency'):
+        fail('Select the currency for the document cost breakdown.')
+    for key in ('preparedDate', 'checkedDate'):
+        if details.get(key):
+            dated(details[key])
+    return deepcopy(details)
+
+
 def event(user, action, department, description):
     return {'id': str(uuid4()), 'timestamp': timezone.now().isoformat(), 'action': action,
             'user': user.get_full_name() or user.username, 'department': department, 'description': description}
@@ -556,6 +593,16 @@ class JobAction(APIView):
                 for key in ('specifications', 'productionRequirements', 'requiredDate'):
                     if key in change:
                         child[key] = change[key]
+                if 'clientDetails' in change:
+                    details = validate_client_details(change['clientDetails'])
+                    stage_ids = {stage['id'] for stage in child.get('productionStages', [])}
+                    if set(details.get('stageSettings', {})) - stage_ids:
+                        fail('Department settings must reference a saved routing step.')
+                    previous_details = child.get('clientDetails') or {}
+                    if any(details.get(key) != previous_details.get(key) for key in ('costCurrency', 'costBreakdown')):
+                        if request.user.effective_role not in ('admin', 'accounts', 'receptionist', 'production_manager'):
+                            raise PermissionDenied('Your role cannot change Job Card costing.')
+                    child['clientDetails'] = details
                 if dated(child['requiredDate']) < dated(job.order.data['date'] if job.order_id else card['createdDate']):
                     fail('Required date cannot precede the order or manual Job Card creation date.')
                 if 'productionStages' in change:
