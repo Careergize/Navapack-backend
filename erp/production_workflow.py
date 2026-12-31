@@ -59,7 +59,9 @@ def validate_client_details(details):
         fail('Invalid department settings.')
     for stage_id, setting in settings.items():
         if (not isinstance(stage_id, str) or not stage_id or len(stage_id) > 150 or not isinstance(setting, dict)
-                or set(setting) - {'sizeThickness', 'colour', 'otherSettings', 'instructions'}
+                or set(setting) - {'sizeThickness', 'colour', 'otherSettings', 'instructions',
+                                   'resinGrade', 'additives', 'mixingRatio', 'mixingInstructions',
+                                   'additionalNotes', 'qualityCheck', 'inspectionInstructions'}
                 or any(not isinstance(value, str) or len(value) > 2000 for value in setting.values())):
             fail('Invalid department settings.')
     if details.get('costCurrency', '') not in ('', 'UGX', 'USD'):
@@ -537,7 +539,7 @@ class Jobs(APIView):
         key = serializers.UUIDField().run_validation(request.data.get('creationKey'))
         # Lock the creator to serialize duplicate submissions, including custom products.
         get_user_model().objects.select_for_update().get(pk=request.user.pk)
-        fields = ('itemName', 'itemId', 'quantity', 'unit', 'modelId', 'modelRevision', 'requiredDate', 'specifications', 'jobRouting', 'costingMixId', 'costingMixVersion', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials', 'clientDetails', 'customerName')
+        fields = ('itemName', 'itemId', 'quantity', 'unit', 'modelId', 'modelRevision', 'requiredDate', 'specifications', 'jobRouting', 'carryProduction', 'costingMixId', 'costingMixVersion', 'costingMixEdits', 'mixingBatchKg', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials', 'clientDetails', 'customerName')
         data = {field: deepcopy(request.data[field]) for field in fields if field in request.data}
         existing = WorkflowJob.objects.filter(request_id=key).first()
         if existing:
@@ -545,6 +547,25 @@ class Jobs(APIView):
                 error = APIException('This creation key was already used with different Job Card details.'); error.status_code = 409; raise error
             return Response(existing.data)
         data['itemName'] = serializers.CharField(max_length=250).run_validation(data.get('itemName'))
+        if data.pop('carryProduction', False) is True:
+            stages = data.get('jobRouting')
+            if not isinstance(stages, list) or len(stages) > 50 or any(not isinstance(stage, dict) for stage in stages):
+                fail('Enter valid production steps.')
+            for index, stage in enumerate(stages):
+                if index:
+                    previous = stages[index - 1]
+                    stage.pop('expectedOutput', None)
+                    if previous.get('expectedOutput') is not None and previous.get('expectedWasteQuantity') is not None:
+                        units = [str(value or '').casefold() for value in
+                                 (previous.get('outputUnit'), previous.get('wasteUnit'), stage.get('outputUnit'))]
+                        if not units[0] or len(set(units)) != 1:
+                            fail('Use matching output and waste units to carry production to the next step.')
+                        stage['expectedOutput'] = float(round(
+                            number(previous['expectedOutput']) - number(previous['expectedWasteQuantity']), 6))
+                if stage.get('expectedOutput') is not None and stage.get('expectedWasteQuantity') is not None:
+                    if number(stage['expectedWasteQuantity']) > number(stage['expectedOutput']):
+                        fail(f'Step {index + 1} waste cannot exceed its production quantity.')
+
         if 'clientDetails' in data:
             data['clientDetails'] = validate_client_details(data['clientDetails'])
             if any(data['clientDetails'].get(key) for key in ('costCurrency', 'costBreakdown')) and request.user.effective_role not in ('admin', 'accounts', 'receptionist', 'production_manager'):
@@ -552,9 +573,16 @@ class Jobs(APIView):
             if set(data['clientDetails'].get('stageSettings', {})) - {str(s.get('id')) for s in data.get('jobRouting', [])}:
                 fail('Department settings must reference a saved routing step.')
         customer = serializers.CharField(max_length=250, allow_blank=True).run_validation(data.get('customerName', ''))
+        if 'costingMixEdits' in data:
+            from .costing_jobs import update_job_mix
+            update_job_mix(data, request.user, key)
+            for field in ('costingMixEdits', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials'):
+                data.pop(field, None)
         if data.get('costingMixId') and 'mixingBasis' not in data:
             from .costing_jobs import actual_mix_batch
             data.update(actual_mix_batch(data))
+            if 'mixingBatchKg' in data:
+                data['quantity'] = float(number(data.pop('mixingBatchKg'), True))
         data['unit'] = serializers.CharField(max_length=30).run_validation(data.get('unit'))
         number(data.get('quantity'), True)
         data.update(id=str(uuid4()), fulfillmentSource='manufacturing')
@@ -570,7 +598,7 @@ class JobAction(APIView):
 
     @transaction.atomic
     def post(self, request, pk, action):
-        permission = {'approve': 'approve_workflowjob', 'edit': 'change_workflowjob', 'issue': 'issue_workflowjob', 'costing': 'view_workflowjob', 'approve-costing': 'approve_workflowjob'}.get(action)
+        permission = {'approve': 'approve_workflowjob', 'edit': 'change_workflowjob', 'issue': 'issue_workflowjob', 'costing': 'view_workflowjob', 'approve-costing': 'approve_workflowjob', 'step-record': 'view_workflowjob'}.get(action)
         if not permission:
             fail('Unknown workflow action.')
         allowed(request.user, permission)
@@ -603,6 +631,46 @@ class JobAction(APIView):
             child = next((row for row in card['manufacturingItems'] if row['id'] == item_id), None)
             if not child:
                 fail('Select the manufacturing item within this Job Card.')
+            if action == 'step-record':
+                stage = next((row for row in child['productionStages'] if
+                              row['id'] == request.data.get('stageId') and row['required']), None)
+                if not stage:
+                    fail('Select a required production step.')
+                actor = request.user
+                manager = actor.is_superuser or actor.effective_role in ('admin', 'production_manager')
+                assigned = actor.effective_role == 'production_operator' and str(actor.pk) == str(stage.get('assignedOperatorId'))
+                if not (manager or assigned or actor.effective_role == 'receptionist'):
+                    raise PermissionDenied('This step is available to its assigned operator, entry clerk and production managers.')
+                command = serializers.ChoiceField(choices=['save', 'check', 'approve']).run_validation(request.data.get('command'))
+                records = child.setdefault('stepRecords', {})
+                record = records.setdefault(stage['id'], {})
+                stamp = {'by': actor.get_full_name() or actor.username, 'at': timezone.now().isoformat()}
+                if record.get('approved'):
+                    fail('This department record has already been approved.')
+                if command == 'save':
+                    values = request.data.get('record')
+                    fields = {'handledBy', 'notes', 'qualityResult', 'inspectionResult'}
+                    if not isinstance(values, dict) or set(values) - fields:
+                        fail('Enter valid department record details.')
+                    for key, value in values.items():
+                        record[key] = serializers.CharField(max_length=2000, allow_blank=True).run_validation(value)
+                    record['saved'] = stamp
+                    record.pop('checked', None)
+                else:
+                    if not manager:
+                        raise PermissionDenied('A Production Manager must verify department records.')
+                    if stage['status'] != 'Completed' or not record.get('saved'):
+                        fail('Complete the production step and save its returned job sheet first.')
+                    if command == 'approve' and not record.get('checked'):
+                        fail('Check the department record before approving it.')
+                    record['checked' if command == 'check' else 'approved'] = stamp
+                child['activityHistory'].append(event(actor, 'Department record ' + command, stage['department'], stage['name']))
+                job.version += 1
+                card['workflowVersion'] = job.version
+                job.data = card
+                job.save(update_fields=['data', 'version', 'updated_at'])
+                return Response(card)
+
             if action in ('costing', 'approve-costing'):
                 if (child.get('approval') or child['status'] != 'PendingApproval') and not (child.get('quotationAutoApproved') and child['status'] in ('Approved', 'StoreIssuePending')):
                     fail('Approved or issued Job Card costing is locked.')

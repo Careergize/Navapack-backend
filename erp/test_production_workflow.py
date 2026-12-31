@@ -158,6 +158,31 @@ class ProductionWorkflowTests(TestCase):
         invalid = {**body, 'creationKey': str(uuid4()), 'clientDetails': {'stageSettings': {'unknown': {'colour': 'White'}}}}
         self.assertEqual(self.client.post('/api/erp/production-workflow/jobs/', invalid, format='json').status_code, 400)
 
+    def test_manual_carry_forward_and_independent_department_record(self):
+        body = {**deepcopy(self.body['items'][0]), 'creationKey': str(uuid4()), 'carryProduction': True}
+        route = [{**self.model['routing'][0], 'id': f'step-{index}', 'inputUnit': 'kg',
+                  'outputUnit': 'kg', 'wasteUnit': 'kg', 'expectedOutput': 100,
+                  'expectedWasteQuantity': waste} for index, waste in enumerate((10, 20, 0))]
+        body['jobRouting'] = route
+        body['clientDetails'] = {'stageSettings': {'step-0': {'resinGrade': 'LDPE'}}}
+        result = self.client.post('/api/erp/production-workflow/jobs/', body, format='json')
+        self.assertEqual(result.status_code, 201, result.data)
+        child = result.data['manufacturingItems'][0]
+        self.assertEqual([step['expectedOutput'] for step in child['productionStages']], [100, 90, 70])
+        recorded = self.action(result.data, 'step-record', 'receptionist', itemId=child['id'],
+                               stageId='step-0', command='save', record={'notes': 'Returned signed sheet'})
+        self.assertEqual(recorded.status_code, 200, recorded.data)
+        saved = recorded.data['manufacturingItems'][0]
+        self.assertEqual(saved['stepRecords']['step-0']['notes'], 'Returned signed sheet')
+        self.assertEqual(saved['productionStages'][0]['status'], 'Pending')
+        early = self.action(recorded.data, 'step-record', 'production_manager', itemId=child['id'],
+                            stageId='step-0', command='approve')
+        self.assertEqual(early.status_code, 400, early.data)
+        route[1]['expectedWasteQuantity'] = 95
+        invalid = {**body, 'creationKey': str(uuid4())}
+        self.client.force_authenticate(self.users['receptionist'])
+        self.assertEqual(self.client.post('/api/erp/production-workflow/jobs/', invalid, format='json').status_code, 400)
+
     def test_manual_job_validation_and_permissions(self):
         base = {**deepcopy(self.body['items'][0]), 'creationKey': str(uuid4())}
         for change in ({'quantity': 0}, {'unit': 'pcs'}, {'modelRevision': 99}, {'requiredDate': '2000-01-01'}, {'jobRouting': []}):

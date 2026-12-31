@@ -14,6 +14,8 @@ ROLES = {
     'job-approve': {'admin', 'production_manager'},
     'job-issue': {'admin', 'store_keeper'},
     'costing-approve': {'admin', 'accounts', 'production_manager'},
+    # Entry clerks can transcribe a saved department sheet through staged tracking.
+    'production-transcribe': {'receptionist'},
     'production': {'admin', 'production_manager', 'production_operator'},
     'qc-record': {'admin', 'qc_inspector', 'qc_supervisor'},
     'qc-review': {'admin', 'qc_supervisor'},

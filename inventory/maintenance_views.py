@@ -198,3 +198,29 @@ class JobPDF(APIView):
         require(request.user, 'view')
         job = get_object_or_404(MaintenanceJob, pk=pk)
         return FileResponse(job_pdf(job), content_type='application/pdf', filename=f'MP-{job.pk:06d}.pdf')
+
+    def post(self, request, pk):
+        from io import BytesIO
+        from PIL import Image, UnidentifiedImageError
+
+        require(request.user, 'view')
+        require(request.user, 'change')
+        job = get_object_or_404(MaintenanceJob, pk=pk)
+        images = {}
+        for key in ('signature', 'seal'):
+            upload = request.FILES.get(key)
+            if not upload:
+                continue
+            if upload.size > 1024 * 1024:
+                raise serializers.ValidationError('Print images must be 1 MB or smaller.')
+            try:
+                with Image.open(upload, formats=['PNG', 'JPEG']) as image:
+                    if image.width > 2400 or image.height > 2400:
+                        raise serializers.ValidationError('Print images must be at most 2400 pixels on either side.')
+                    stream = BytesIO()
+                    image.convert('RGBA').save(stream, format='PNG')
+                    stream.seek(0)
+                    images[key] = stream
+            except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+                raise serializers.ValidationError('Upload a valid PNG or JPEG print image.')
+        return FileResponse(job_pdf(job, images), content_type='application/pdf', filename=f'MP-{job.pk:06d}.pdf')

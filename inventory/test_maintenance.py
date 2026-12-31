@@ -85,6 +85,21 @@ class PreventiveWorkflowTests(TestCase):
         self.assertEqual(job['completed_by'], 'clerk')
         self.assertEqual(job['materials'][1]['planned'], '0')
 
+    def test_print_attachment_is_validated(self):
+        from io import BytesIO
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        endpoint = self.issue() + 'pdf/'
+        invalid = SimpleUploadedFile('seal.png', b'not an image', content_type='image/png')
+        self.assertEqual(self.client.post(endpoint, {'seal': invalid}, format='multipart').status_code, 400)
+        stream = BytesIO()
+        Image.new('RGB', (20, 20), 'blue').save(stream, format='PNG')
+        signature = SimpleUploadedFile('signature.png', stream.getvalue(), content_type='image/png')
+        response = self.client.post(endpoint, {'signature': signature}, format='multipart')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(b''.join(response.streaming_content).startswith(b'%PDF'))
+
     def test_errors_leave_job_open_and_stock_intact(self):
         path = self.issue()
         self.result['materials'][1]['quantity'] = '6'

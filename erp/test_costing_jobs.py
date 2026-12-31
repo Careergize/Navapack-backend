@@ -91,3 +91,25 @@ class CostingProductJobTests(TestCase):
         result = self.client.post('/api/erp/production-workflow/jobs/', body, format='json')
         self.assertEqual(result.status_code, 400)
         self.assertFalse(WorkflowJob.objects.exists())
+
+    def test_job_mix_update_is_permissioned_versioned_and_atomic(self):
+        entry, _ = self.product()
+        body = {**self.payload(), 'costingMixEdits': {'a': {'item': self.raw.name, 'actualKg': 100}}}
+        endpoint = '/api/erp/production-workflow/jobs/'
+        self.assertEqual(self.client.post(endpoint, body, format='json').status_code, 403)
+        from accounts.identity import get_user_model
+        admin = get_user_model().objects.create_superuser(username='mix-admin', password=None)
+        self.client.force_authenticate(admin)
+        invalid = {**body, 'costingMixEdits': {'a': {'item': 'Unmapped stock material', 'actualKg': 100}}}
+        self.assertEqual(self.client.post(endpoint, invalid, format='json').status_code, 400)
+        entry.refresh_from_db()
+        self.assertEqual(entry.version, 1)
+        created = self.client.post(endpoint, body, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        entry.refresh_from_db()
+        self.assertEqual(entry.version, 2)
+        self.assertEqual(entry.content[0]['lines'][0]['actualKg'], 100)
+        self.assertEqual(created.data['manufacturingItems'][0]['costingMixing']['version'], 2)
+        self.assertEqual(self.client.post(endpoint, body, format='json').status_code, 200)
+        stale = {**body, 'creationKey': str(uuid4())}
+        self.assertEqual(self.client.post(endpoint, stale, format='json').status_code, 400)

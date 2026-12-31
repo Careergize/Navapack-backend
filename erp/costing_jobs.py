@@ -5,6 +5,41 @@ from rest_framework import serializers
 from .models import SharedEntry
 
 
+def update_job_mix(item, user, command_id):
+    """Save a 100 kg recipe within the job creation transaction."""
+    from rest_framework.exceptions import PermissionDenied
+    from .models import EntryRevision
+    from .production_workflow import fail, number
+    from .shared_entries import SCOPES, canonical, permitted, validate_content
+
+    if not permitted(user, SCOPES['costing-mixing'][1], 'change_sharedentry'):
+        raise PermissionDenied('Costing Mixing edit access is required to save recipe changes.')
+    entry = SharedEntry.objects.select_for_update().filter(key='costing-mixing').first()
+    if not entry or entry.version != item.get('costingMixVersion'):
+        fail('Costing mixing changed. Reload the saved product recipe.')
+    content = deepcopy(entry.content)
+    mix = next((row for row in content if row['id'] == item.get('costingMixId')), None)
+    if not mix:
+        fail('The selected costing product no longer exists.')
+    edits = item['costingMixEdits']
+    if (not isinstance(edits, dict) or set(edits) != {row['id'] for row in mix['lines']}
+            or any(not isinstance(edit, dict) or set(edit) != {'item', 'actualKg'}
+                   for edit in edits.values())):
+        fail('Enter a material and quantity for each saved mixing row.')
+    for row in mix['lines']:
+        row.update(edits[row['id']])
+    validate_content('costing-mixing', content, entry.content, user)
+    if sum(number(row['actualKg']) for row in mix['lines']) != Decimal('100'):
+        fail('Mixing quantities must total 100 kg.')
+    entry.content = content
+    entry.version += 1
+    entry.updated_by = user
+    entry.save(update_fields=['content', 'version', 'updated_by', 'updated_at'])
+    EntryRevision.objects.create(entry=entry, version=entry.version, command_id=command_id,
+                                 content_hash=canonical(content), content=content, actor=user)
+    item['costingMixVersion'] = entry.version
+
+
 def actual_mix_batch(item):
     """Resolve the saved actual recipe as one batch, using exact stock names."""
     from inventory.models import RawMaterial

@@ -113,6 +113,9 @@ def build_pdf(document, approved=False):
         tolerance = format(Decimal(terms['quantityTolerance']).normalize(), 'f')
         term_block.append(p(f'Disclaimer: The final qty shall be +/- {tolerance}% than the ordered qty', small))
     story.append(table([[term_block]], [width]))
+    story.append(KeepTogether([Spacer(1, 6 * mm), table(
+        [[p('Authorized signature', center), p('Company seal', center)],
+         [Spacer(1, 18 * mm), Spacer(1, 18 * mm)]], [width / 2, width / 2])]))
 
     def footer(canvas, doc):
         canvas.setFont('Helvetica', 7)

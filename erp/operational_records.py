@@ -485,16 +485,22 @@ def validate_tracking(content, previous, user):
                     continue
                 if stage.get('kind') == 'stock':
                     authorize(user, 'stock-receipt'); continue
-                authorize(user, 'production')
+                transcription = user.effective_role == 'receptionist'
+                authorize(user, 'production-transcribe' if transcription else 'production')
                 actual_fields = ('inputQuantity', 'outputQuantity', 'wasteQuantity', 'operator', 'startedAt', 'completedAt')
                 handover = stage.get('handover') or {}
                 predecessor = after_stages.get(handover.get('fromStageId'))
-                automatic_receipt = (prior.get('status') == 'Pending' and stage.get('status') == 'Received' and
+                automatic_receipt = (prior.get('status') == 'Pending' and not prior.get('handover') and
                     predecessor and predecessor.get('status') == 'Completed' and predecessor['sequence'] < stage['sequence'] and
-                    handover.get('quantity') == predecessor.get('outputQuantity') == stage.get('inputQuantity') and
-                    handover.get('unit') == predecessor.get('outputUnit') == stage.get('inputUnit') and
+                    handover.get('quantity') == predecessor.get('outputQuantity') and handover.get('unit') == predecessor.get('outputUnit') and
+                    ((handover['unit'] == stage['inputUnit'] and stage['status'] == 'Received' and stage['inputQuantity'] == handover['quantity'])
+                     or (handover['unit'] != stage['inputUnit'] and stage['status'] == 'Pending' and stage['inputQuantity'] == prior['inputQuantity'])) and
                     all(stage.get(key) == prior.get(key) for key in (set(stage) | set(prior)) - {'status', 'inputQuantity', 'handover'}))
-                if not automatic_receipt and any(stage.get(key) != prior.get(key) for key in actual_fields):
+                if transcription and not automatic_receipt:
+                    sheet = before.get('stepRecords', {}).get(stage_id, {})
+                    require(sheet.get('saved') and sheet.get('handledBy'),
+                            'Save the returned department record with the handler name before transcribing production.')
+                if not transcription and not automatic_receipt and any(stage.get(key) != prior.get(key) for key in actual_fields):
                     require(not prior.get('assignedOperatorId') or str(user.pk) == str(prior['assignedOperatorId']) or user.effective_role == 'admin', 'Only the assigned operator or supervisor can record this stage.')
                 require(before.get('approval') and before['status'] in ('MaterialIssued', 'Issued', 'InProduction', 'OnHold'), 'Approve and issue materials before production.')
                 require(prior['status'] != 'Completed' and stage.get('required') and stage.get('kind') == 'production', 'Only an incomplete required production stage can change.')

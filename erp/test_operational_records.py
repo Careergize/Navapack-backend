@@ -139,6 +139,38 @@ class OperationalRecordTests(APITestCase):
         self.assertEqual(self.put('job-tracking', stale).status_code, 400)
         job.refresh_from_db(); self.assertEqual(job.version, 2)
 
+    def test_entry_clerk_requires_saved_department_record_before_transcribing(self):
+        from accounts.models import Role, User
+
+        stage = {'id': 'step', 'name': 'Extrusion', 'sequence': 1, 'required': True,
+                 'kind': 'production', 'status': 'Pending', 'inputUnit': 'kg', 'outputUnit': 'kg',
+                 'wasteUnit': 'kg', 'assignedOperatorId': '123'}
+        child = {'id': 'item', 'qty': 100, 'unit': 'kg', 'status': 'MaterialIssued',
+                 'approval': {'approvedBy': 'Manager'}, 'productionStages': [stage], 'stages': []}
+        job = WorkflowJob.objects.create(data={}, version=1)
+        job.data = {'id': 'job-transcription', 'workflowKey': job.pk, 'workflowVersion': 1,
+                    'status': 'MaterialIssued', 'manufacturingItems': [child], 'activityHistory': []}
+        job.save()
+        clerk = User.objects.create_user('sheet-clerk', assigned_role=Role.objects.get(code='receptionist'))
+        self.client.force_authenticate(clerk)
+        now = timezone.now().isoformat()
+
+        def submission():
+            card = deepcopy(job.data)
+            item = card['manufacturingItems'][0]
+            item['status'] = 'ReadyForStock'
+            item['productionStages'][0].update(status='Completed', inputQuantity=100, outputQuantity=90,
+                                               wasteQuantity=10, operator='Operator', startedAt=now, completedAt=now)
+            return {card['id']: {'expectedVersion': job.version, 'card': card}}
+
+        self.assertEqual(self.put('job-tracking', submission()).status_code, 400)
+        child['stepRecords'] = {'step': {'handledBy': 'Operator', 'saved': {'by': 'sheet-clerk', 'at': now}}}
+        job.save(update_fields=['data'])
+        saved = self.put('job-tracking', submission())
+        self.assertEqual(saved.status_code, 200, saved.data)
+        job.refresh_from_db()
+        self.assertEqual(job.data['manufacturingItems'][0]['productionStages'][0]['outputQuantity'], 90)
+
     def test_multi_record_operation_is_atomic_and_bundle_retries_do_not_duplicate(self):
         commands = [{'key': 'inventory-ledger', 'expectedVersion': 0, 'commandId': str(uuid4()), 'content': self.ledger()},
                     {'key': 'commercial-company', 'expectedVersion': 0, 'commandId': str(uuid4()), 'content': {'tradingName': 'Not authorized'}}]

@@ -14,7 +14,7 @@ from navapackbackend.date_display import display_date
 from quotations.from_order import COMPANY
 
 
-def job_pdf(job):
+def job_pdf(job, print_images=None):
     stream = BytesIO()
     reference = f'MP-{job.pk:06d}'
     pdf = SimpleDocTemplate(stream, pagesize=A4, leftMargin=16*mm, rightMargin=16*mm,
@@ -78,6 +78,15 @@ def job_pdf(job):
           [[job.signed_by, display_date(job.service_date) if job.service_date else '',
             job.completed_by.username if job.completed_by else '']], [77, 42, 58])
     content.append(Paragraph('Issued by ' + escape(job.issued_by.username), styles['BodyText']))
+
+    content.append(Spacer(1, 4*mm))
+    print_images = print_images or {}
+    sign_row = [Image(print_images[key], width=65*mm, height=19*mm, kind='proportional')
+                if key in print_images else Spacer(1, 19*mm) for key in ('signature', 'seal')]
+    sign_off = Table([['Authorized signature', 'Company seal'], sign_row], colWidths=[88*mm, 89*mm])
+    sign_off.setStyle(TableStyle([('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                                  ('VALIGN', (0, 0), (-1, -1), 'MIDDLE')]))
+    content.append(sign_off)
 
     def footer(canvas, doc):
         canvas.drawString(16*mm, 10*mm, f'{reference}   |   Page {doc.page}')
