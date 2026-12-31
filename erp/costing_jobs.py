@@ -5,6 +5,33 @@ from rest_framework import serializers
 from .models import SharedEntry
 
 
+def actual_mix_batch(item):
+    """Resolve the saved actual recipe as one batch, using exact stock names."""
+    from inventory.models import RawMaterial
+    from .production_workflow import fail, number
+    entry = SharedEntry.objects.select_for_update().filter(key='costing-mixing').first()
+    mix = next((row for row in entry.content if row['id'] == item.get('costingMixId')), None) if entry else None
+    if not mix or item.get('costingMixVersion') != entry.version:
+        fail('Costing mixing changed. Reload the saved product recipe.')
+    mappings, total = {}, Decimal(0)
+    for row in mix.get('lines', []):
+        if row.get('actualKg') is None:
+            fail('Complete Actual Mixing for every material in the Costing module.')
+        amount = number(row['actualKg'])
+        total += amount
+        if not amount:
+            continue
+        name = ' '.join(str(row.get('item', '')).split()).casefold()
+        matches = [raw for raw in RawMaterial.objects.filter(unit='kg')
+                   if ' '.join(raw.name.split()).casefold() == name]
+        if len(matches) != 1:
+            fail(f"Match '{row.get('item', '')}' to one unique kg raw-material record in Inventory before creating the Job Card.")
+        mappings[row['id']] = matches[0].pk
+    number(total, True)
+    return {'mixingBasis': 'actualKg', 'mixingOutputKG': float(total), 'mixingMaterials': mappings,
+            'quantity': float(total), 'unit': 'kg'}
+
+
 def costing_job_recipe(item):
     from .production_workflow import fail, number
     if item.get('itemId'):

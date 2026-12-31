@@ -141,6 +141,23 @@ class ProductionWorkflowTests(TestCase):
         self.assertEqual(issued.status_code, 200, issued.data)
         self.assertTrue(RawMovement.objects.filter(material=self.raw).exists())
 
+    def test_manual_job_saves_client_template_and_customer(self):
+        body = {**deepcopy(self.body['items'][0]), 'creationKey': str(uuid4()),
+                'customerName': 'Sample customer', 'clientDetails': {
+                    'manualReference': 'REF-01', 'itemCode': 'BAG-01', 'batchLot': 'LOT-01',
+                    'resinGrade': 'LDPE', 'productionInstructions': 'Check temperature',
+                    'costCurrency': 'UGX', 'costBreakdown': {'raw': {'material': '120'}},
+                    'preparedBy': 'Planner', 'additionalNotes': 'Handle carefully',
+                    'qualityCheck': 'Check thickness', 'dispatchInstructions': 'Pack dry'}}
+        response = self.client.post('/api/erp/production-workflow/jobs/', body, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        child = response.data['manufacturingItems'][0]
+        self.assertEqual(child['clientDetails'], body['clientDetails'])
+        self.assertEqual(child['customerName'], 'Sample customer')
+        self.assertEqual(self.client.post('/api/erp/production-workflow/jobs/', body, format='json').status_code, 200)
+        invalid = {**body, 'creationKey': str(uuid4()), 'clientDetails': {'stageSettings': {'unknown': {'colour': 'White'}}}}
+        self.assertEqual(self.client.post('/api/erp/production-workflow/jobs/', invalid, format='json').status_code, 400)
+
     def test_manual_job_validation_and_permissions(self):
         base = {**deepcopy(self.body['items'][0]), 'creationKey': str(uuid4())}
         for change in ({'quantity': 0}, {'unit': 'pcs'}, {'modelRevision': 99}, {'requiredDate': '2000-01-01'}, {'jobRouting': []}):
@@ -269,6 +286,35 @@ class ProductionWorkflowTests(TestCase):
         self.assertEqual(changed.status_code, 200, changed.data)
         self.assertEqual(changed.data['manufacturingItems'][0]['productionStages'][0]['name'], 'Second print pass')
         self.assertEqual(self.action(changed.data, 'approve', 'production_manager').status_code, 200)
+
+    def test_routing_masters_return_canonical_names_and_machine_assignments(self):
+        from .models import ProductionProcess, ProductionMachine
+        process = ProductionProcess.objects.create(name='Extrusion', data={'department': 'Extrusion'})
+        machine = ProductionMachine.objects.create(name='E08', data={'processIds': [process.pk]})
+        response = self.client.get('/api/erp/production-workflow/machines/')
+        self.assertEqual(response.status_code, 200, response.data)
+        row = next(item for item in response.data if item['id'] == str(machine.pk))
+        self.assertEqual(row['name'], 'E08')
+        self.assertTrue(row['active'])
+        self.assertEqual(row['processIds'], [str(process.pk)])
+        processes = self.client.get('/api/erp/production-workflow/processes/').data
+        self.assertEqual(next(item for item in processes if item['id'] == str(process.pk))['name'], 'Extrusion')
+
+    def test_routing_operator_assignment_uses_active_user_identity(self):
+        from .production_workflow import route
+        operator = self.users['production_operator'] = get_user_model().objects.create_user(
+            'operator-test', role='production_operator', assigned_role=Role.objects.get(code='production_operator'))
+        response = self.client.get('/api/erp/production-workflow/operators/')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIn(str(operator.pk), [row['id'] for row in response.data])
+        stage = {**self.model['routing'][0], 'assignedOperatorId': str(operator.pk)}
+        saved = route([stage])[0]
+        self.assertEqual(saved['assignedOperatorName'], operator.username)
+        operator.is_active = False
+        operator.save()
+        from rest_framework.exceptions import ValidationError
+        with self.assertRaises(ValidationError):
+            route([stage])
 
     def test_manual_workflow_rejects_empty_unknown_or_incompatible_machines(self):
         from .models import ProductionProcess, ProductionMachine

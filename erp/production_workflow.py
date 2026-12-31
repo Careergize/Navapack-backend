@@ -100,7 +100,13 @@ def route(stages, require_units=True):
             fail('Complete process names, departments and units.' if require_units else 'Complete the process name and department.')
         if len(str(original['name'])) > 150:
             fail('Process names cannot exceed 150 characters.')
-        stage = {key: deepcopy(original[key]) for key in ('name', 'department', 'inputUnit', 'outputUnit', 'wasteUnit', 'machine', 'machineId', 'processId', 'instructions', 'qcTemplateIds') if key in original}
+        stage = {key: deepcopy(original[key]) for key in ('name', 'department', 'inputUnit', 'outputUnit', 'wasteUnit', 'machine', 'machineId', 'processId', 'instructions', 'qcTemplateIds', 'assignedOperatorId', 'assignedOperatorName') if key in original}
+        if stage.get('assignedOperatorId'):
+            operator = get_user_model().objects.filter(pk=stage['assignedOperatorId'], is_active=True).first()
+            if not operator or operator.effective_role not in ('production_operator', 'production_manager', 'admin'):
+                fail('Select an active Production Operator, Production Manager or Admin.')
+            stage['assignedOperatorId'] = str(operator.pk)
+            stage['assignedOperatorName'] = operator.get_full_name() or operator.username
         if not require_units:
             for key in ('inputUnit', 'outputUnit', 'wasteUnit'):
                 stage[key] = serializers.CharField(allow_blank=True, max_length=30).run_validation(original.get(key, ''))
@@ -110,8 +116,8 @@ def route(stages, require_units=True):
             machine = serializers.PrimaryKeyRelatedField(queryset=ProductionMachine.objects.all()).run_validation(stage['machineId'])
             if not machine.data.get('active', True):
                 fail('Select an active saved machine.')
-            supported = machine.data.get('processIds', [])
-            if supported and stage.get('processId') not in supported:
+            supported = {str(value) for value in (machine.data.get('processIds') or [])}
+            if supported and str(stage.get('processId', '')) not in supported:
                 fail('This machine does not support the selected process.')
             stage['machine'] = machine.name
         stage.update(id=str(original.get('id') or uuid4()), sequence=index + 1, required=bool(original.get('required', True)), kind='production',
@@ -230,6 +236,7 @@ def allocate(order, user, source=None, request_id=None):
                          'productionRequirements': 'Calculated from the saved costing mix and confirmed batch output. PM review required.' if mixing_snapshot else 'Calculated from the saved model recipe and production batch output. PM review required.',
                          'status': 'PendingApproval', 'department': 'Production Manager', 'stages': [], 'productionStages': stages,
                          'requiredMaterials': materials, 'routingRevision': 1, 'persistedWorkflow': True,
+                         **({'clientDetails': deepcopy(item['clientDetails'])} if item.get('clientDetails') else {}),
                          'activityHistory': [event(user, 'Job Card allocated', 'Production Manager', 'Model process steps and scaled material requirements submitted for review.')]})
         children[-1]['plannedCosting'] = new_sheet(children[-1], model, item=item, tax_rate=source.get('taxRate'))
     job = WorkflowJob.objects.create(order=order, request_id=request_id, data={})
@@ -254,9 +261,12 @@ class Machines(APIView):
 
     def get(self, request):
         allowed(request.user, 'view_productionprocess')
-        from .machine_departments import department_for_machine, saved_departments
+        from inventory.machine_views import machine_data
+        from .machine_departments import saved_departments
         departments = saved_departments()
-        return Response([{**row.data, **department_for_machine(row.data, departments), 'id': str(row.pk)} for row in ProductionMachine.objects.all()])
+        return Response([{**machine_data(row, departments),
+                          'processIds': [str(value) for value in (row.data.get('processIds') or [])]}
+                         for row in ProductionMachine.objects.all()])
 
     @transaction.atomic
     def post(self, request):
@@ -281,17 +291,27 @@ class Machines(APIView):
         return Response({'id': str(row.pk), **data}, status=201)
 
 
+class Operators(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        allowed(request.user, 'view_workflowjob')
+        users = get_user_model().objects.filter(is_active=True).select_related('assigned_role')
+        return Response([{'id': str(user.pk), 'name': user.get_full_name() or user.username}
+                         for user in users if user.effective_role in ('production_operator', 'production_manager', 'admin')])
+
+
 class Processes(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         allowed(request.user, 'view_productionprocess')
-        return Response([{**row.data, 'id': str(row.pk)} for row in ProductionProcess.objects.all()])
+        return Response([{**row.data, 'id': str(row.pk), 'name': row.name} for row in ProductionProcess.objects.all()])
 
     def post(self, request):
         allowed(request.user, 'add_productionprocess')
         stage = route([request.data], require_units=False)[0]
-        for key in ('processId', 'machineId', 'machine'):
+        for key in ('processId', 'machineId', 'machine', 'assignedOperatorId', 'assignedOperatorName'):
             stage.pop(key, None)
         if ProductionProcess.objects.filter(name__iexact=stage['name']).exists():
             fail('This process already exists. Select it from the process list.')
@@ -310,7 +330,7 @@ class ProcessDetail(APIView):
         # Existing machine links retain the process ID; production snapshots stay unchanged.
         original = {**row.data, **request.data, 'id': str(row.pk)}
         stage = route([original], require_units=False)[0]
-        for key in ('processId', 'machineId', 'machine'):
+        for key in ('processId', 'machineId', 'machine', 'assignedOperatorId', 'assignedOperatorName'):
             stage.pop(key, None)
         if ProductionProcess.objects.filter(name__iexact=stage['name']).exclude(pk=row.pk).exists():
             fail('A process with this name already exists.')
@@ -504,7 +524,7 @@ class Jobs(APIView):
         key = serializers.UUIDField().run_validation(request.data.get('creationKey'))
         # Lock the creator to serialize duplicate submissions, including custom products.
         get_user_model().objects.select_for_update().get(pk=request.user.pk)
-        fields = ('itemName', 'itemId', 'quantity', 'unit', 'modelId', 'modelRevision', 'requiredDate', 'specifications', 'jobRouting', 'costingMixId', 'costingMixVersion', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials')
+        fields = ('itemName', 'itemId', 'quantity', 'unit', 'modelId', 'modelRevision', 'requiredDate', 'specifications', 'jobRouting', 'costingMixId', 'costingMixVersion', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials', 'clientDetails', 'customerName')
         data = {field: deepcopy(request.data[field]) for field in fields if field in request.data}
         existing = WorkflowJob.objects.filter(request_id=key).first()
         if existing:
@@ -512,10 +532,20 @@ class Jobs(APIView):
                 error = APIException('This creation key was already used with different Job Card details.'); error.status_code = 409; raise error
             return Response(existing.data)
         data['itemName'] = serializers.CharField(max_length=250).run_validation(data.get('itemName'))
+        if 'clientDetails' in data:
+            data['clientDetails'] = validate_client_details(data['clientDetails'])
+            if any(data['clientDetails'].get(key) for key in ('costCurrency', 'costBreakdown')) and request.user.effective_role not in ('admin', 'accounts', 'receptionist', 'production_manager'):
+                raise PermissionDenied('Your role cannot enter Job Card costing.')
+            if set(data['clientDetails'].get('stageSettings', {})) - {str(s.get('id')) for s in data.get('jobRouting', [])}:
+                fail('Department settings must reference a saved routing step.')
+        customer = serializers.CharField(max_length=250, allow_blank=True).run_validation(data.get('customerName', ''))
+        if data.get('costingMixId') and 'mixingBasis' not in data:
+            from .costing_jobs import actual_mix_batch
+            data.update(actual_mix_batch(data))
         data['unit'] = serializers.CharField(max_length=30).run_validation(data.get('unit'))
         number(data.get('quantity'), True)
         data.update(id=str(uuid4()), fulfillmentSource='manufacturing')
-        source = {'date': timezone.localdate().isoformat(), 'customerName': '', 'items': [data]}
+        source = {'date': timezone.localdate().isoformat(), 'customerName': customer, 'items': [data]}
         job = allocate(None, request.user, source, key)
         job.data['manualRequest'] = {field: deepcopy(request.data[field]) for field in fields if field in request.data}
         job.save(update_fields=['data'])

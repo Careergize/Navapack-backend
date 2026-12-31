@@ -471,6 +471,7 @@ def validate_tracking(content, previous, user):
             for run_id in runs.keys() - old_runs.keys():
                 authorize(user, 'production'); run = runs[run_id]; stage = stages.get(run['stageId'])
                 require(stage and all(run[field] == stage[field] for field in ('inputUnit', 'outputUnit', 'wasteUnit')), 'Run units must match the approved stage.')
+                require(not stage.get('assignedOperatorId') or str(user.pk) == str(stage['assignedOperatorId']) or user.effective_role == 'admin', 'Only the assigned operator or supervisor can record this stage.')
                 require(run.get('number') and not any(r['number'] == run['number'] for r in old_runs.values()), 'Run references must be distinct.')
                 started = datetime.fromisoformat(run['startedAt'].replace('Z', '+00:00')); ended = datetime.fromisoformat(run['completedAt'].replace('Z', '+00:00'))
                 require(started <= ended <= timezone.now(), 'Run timestamps must be chronological and not future.')
@@ -485,6 +486,16 @@ def validate_tracking(content, previous, user):
                 if stage.get('kind') == 'stock':
                     authorize(user, 'stock-receipt'); continue
                 authorize(user, 'production')
+                actual_fields = ('inputQuantity', 'outputQuantity', 'wasteQuantity', 'operator', 'startedAt', 'completedAt')
+                handover = stage.get('handover') or {}
+                predecessor = after_stages.get(handover.get('fromStageId'))
+                automatic_receipt = (prior.get('status') == 'Pending' and stage.get('status') == 'Received' and
+                    predecessor and predecessor.get('status') == 'Completed' and predecessor['sequence'] < stage['sequence'] and
+                    handover.get('quantity') == predecessor.get('outputQuantity') == stage.get('inputQuantity') and
+                    handover.get('unit') == predecessor.get('outputUnit') == stage.get('inputUnit') and
+                    all(stage.get(key) == prior.get(key) for key in (set(stage) | set(prior)) - {'status', 'inputQuantity', 'handover'}))
+                if not automatic_receipt and any(stage.get(key) != prior.get(key) for key in actual_fields):
+                    require(not prior.get('assignedOperatorId') or str(user.pk) == str(prior['assignedOperatorId']) or user.effective_role == 'admin', 'Only the assigned operator or supervisor can record this stage.')
                 require(before.get('approval') and before['status'] in ('MaterialIssued', 'Issued', 'InProduction', 'OnHold'), 'Approve and issue materials before production.')
                 require(prior['status'] != 'Completed' and stage.get('required') and stage.get('kind') == 'production', 'Only an incomplete required production stage can change.')
                 fields = {'status', 'inputQuantity', 'outputQuantity', 'wasteQuantity', 'operator', 'startedAt', 'completedAt', 'remarks', 'sentToRecycling', 'handover', 'wasteType', 'wasteReason'}

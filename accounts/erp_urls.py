@@ -70,6 +70,7 @@ urlpatterns = [
     path('production-workflow/processes/', workflow.Processes.as_view()),
     path('production-workflow/processes/<int:process_id>/', workflow.ProcessDetail.as_view()),
     path('production-workflow/machines/', workflow.Machines.as_view()),
+    path('production-workflow/operators/', workflow.Operators.as_view()),
     path('production-workflow/models/', workflow.Models.as_view()),
     path('production-workflow/orders/', workflow.Orders.as_view()),
     path('production-workflow/order-options/', workflow.OrderOptions.as_view()),

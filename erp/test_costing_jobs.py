@@ -67,3 +67,27 @@ class CostingProductJobTests(TestCase):
         result = self.client.post('/api/erp/production-workflow/jobs/', {**self.payload(), 'mixingBasis': 'actualKg'}, format='json')
         self.assertEqual(result.status_code, 400, result.data)
         self.assertFalse(WorkflowJob.objects.exists())
+
+    def test_manual_job_uses_one_saved_actual_batch_and_exact_stock_links(self):
+        entry, _ = self.product()
+        entry.content[0]['lines'][0]['item'] = self.raw.name
+        entry.save()
+        body = self.payload()
+        for key in ('quantity', 'unit', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials'):
+            body.pop(key)
+        result = self.client.post('/api/erp/production-workflow/jobs/', body, format='json')
+        self.assertEqual(result.status_code, 201, result.data)
+        child = result.data['manufacturingItems'][0]
+        self.assertEqual(child['qty'], 90)
+        self.assertEqual(child['costingMixing']['basis'], 'actualKg')
+        self.assertEqual(child['requiredMaterials'][0]['materialId'], self.raw.pk)
+        self.assertEqual(child['requiredMaterials'][0]['requiredQuantity'], 90)
+
+    def test_actual_batch_rejects_unmatched_stock_without_creating_job(self):
+        self.product()
+        body = self.payload()
+        for key in ('quantity', 'unit', 'mixingBasis', 'mixingOutputKG', 'mixingMaterials'):
+            body.pop(key)
+        result = self.client.post('/api/erp/production-workflow/jobs/', body, format='json')
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(WorkflowJob.objects.exists())
