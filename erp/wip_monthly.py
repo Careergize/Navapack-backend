@@ -22,6 +22,7 @@ class SnapshotInput(serializers.Serializer):
     version = serializers.IntegerField(min_value=0)
     details = serializers.ListField(child=serializers.DictField(), max_length=1000, allow_empty=False)
     rates = serializers.DictField()
+    costing = serializers.DictField(required=False)
 
     def validate(self, attrs):
         rates = attrs['rates']
@@ -30,6 +31,18 @@ class SnapshotInput(serializers.Serializer):
         normalized_rates = {}
         for key, value in rates.items():
             normalized_rates[key] = None if value in ('', None) else str(amount(value))
+        costing = attrs.get('costing', {})
+        if not set(costing) <= set(rates):
+            raise serializers.ValidationError({'costing': 'Costing categories must match quantity categories.'})
+        fields = {'sellingPrice', 'vatPercent', 'ledPercent', 'marginPercent', 'lessBMOH', 'printing', 'extruder'}
+        clean_costing = {}
+        for category, values in costing.items():
+            if not isinstance(values, dict) or not set(values) <= fields:
+                raise serializers.ValidationError({'costing': 'Enter valid costing fields.'})
+            clean_costing[category] = {key: None if value in ('', None) else str(amount(value))
+                                       for key, value in values.items()}
+        if 'costing' in attrs:
+            attrs['costing'] = clean_costing
         details = []
         used = set()
         for row in attrs['details']:
@@ -64,9 +77,24 @@ def snapshot_data(row):
                             'total': str(total) if total is not None else None})
         total_qty = sum((Decimal(line['quantity']) for line in summary), Decimal(0))
         total_value = sum((Decimal(line['total']) for line in summary if line['total'] is not None), Decimal(0))
+        cost_summary = []
+        for line in summary:
+            values = row.costing.get(line['category'])
+            if not values or values.get('sellingPrice') is None:
+                continue
+            def number(key):
+                return Decimal(values.get(key) or '0')
+            after_vat = number('sellingPrice') / (1 + number('vatPercent') / 100)
+            after_led = after_vat / (1 + number('ledPercent') / 100)
+            margin = after_led / (1 + number('marginPercent') / 100)
+            cop_wip = margin + number('extruder') - number('lessBMOH') - number('printing')
+            cost_summary.append({'category': line['category'], 'afterVat': str(after_vat),
+                'afterLed': str(after_led), 'marginPrice': str(margin), 'copWip': str(cop_wip),
+                'total': str(cop_wip * Decimal(line['quantity']))})
     return {'id': row.pk, 'month': row.month.isoformat()[:7], 'asOf': row.as_of.isoformat(),
             'group': row.material_group, 'unit': row.unit, 'version': row.version,
             'details': row.details, 'rates': row.rates, 'summary': summary,
+            'costing': row.costing, 'costSummary': cost_summary,
             'totalQuantity': str(total_qty), 'totalValue': str(total_value),
             'updatedAt': row.updated_at.isoformat()}
 
@@ -110,7 +138,7 @@ class WipMonthly(APIView):
                 with transaction.atomic():
                     row = WipMonthlySnapshot.objects.create(month=month, material_group=data['group'],
                         as_of=data['asOf'], unit=data['unit'], details=data['details'], rates=data['rates'],
-                        updated_by=request.user)
+                        costing=data.get('costing', {}), updated_by=request.user)
             except IntegrityError:
                 return Response({'detail': 'This month and group already exist. Reload before saving.'}, status=409)
         else:
@@ -122,7 +150,16 @@ class WipMonthly(APIView):
             if row.month != month or row.material_group != data['group']:
                 raise serializers.ValidationError('The saved month and group cannot be changed.')
             row.as_of, row.unit, row.details, row.rates = data['asOf'], data['unit'], data['details'], data['rates']
+            row.costing = data.get('costing', row.costing)
             row.version += 1
             row.updated_by = request.user
             row.save()
         return Response(snapshot_data(row), status=201 if pk is None else 200)
+
+
+class WipMonthlyCapabilities(WipMonthly):
+    http_method_names = ['get', 'head', 'options']
+
+    def get(self, request):
+        self.check_access(request)
+        return Response({'costing': True})
