@@ -203,10 +203,11 @@ class SharedEntryTests(APITestCase):
     def test_currency_rate_append_only_and_validation(self):
         self.client.force_authenticate(self.accounts)
         rate = {'id': 'fx1', 'date': '2026-10-25', 'currency': 'USD', 'rate': 3700}
+        saved_rate = {**rate, 'enteredBy': self.accounts.get_full_name() or self.accounts.get_username()}
         self.assertEqual(self.save(key='exchange-rates', content=[rate]).status_code, 200)
         self.assertEqual(self.save(key='exchange-rates', content=[], version=1).status_code, 400)
         self.assertEqual(self.save(key='exchange-rates', content=[{**rate, 'rate': -1}], version=1).status_code, 400)
-        self.assertEqual(self.save(key='exchange-rates', content=[rate, {**rate, 'id': 'fx2', 'rate': 3710}], version=1).status_code, 200)
+        self.assertEqual(self.save(key='exchange-rates', content=[saved_rate, {**rate, 'id': 'fx2', 'rate': 3710, 'correctionOf': 'fx1'}], version=1).status_code, 200)
 
     def test_no_release_or_approval_bypass_through_supporting_storage(self):
         state = {'inspections': [], 'releases': [{'id': 'fake-release'}], 'nonConformances': []}

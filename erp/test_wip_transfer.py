@@ -28,6 +28,12 @@ class WipTransferTests(APITestCase):
         }, format='json')
         url = '/api/erp/work-in-progress/transfers/'
         request = {'rowId': row['id'], 'quantity': '4.25', 'requestId': str(uuid4())}
+        self.assertEqual(self.client.post(url, request, format='json').status_code, 400)
+        review_url = '/api/erp/work-in-progress/review/'
+        submitted = self.client.post(review_url, {'rowId': row['id'], 'requestId': str(uuid4()), 'action': 'submit'}, format='json')
+        self.assertEqual(submitted.status_code, 201, submitted.data)
+        approved = self.client.post(review_url, {'rowId': row['id'], 'requestId': str(uuid4()), 'action': 'approve'}, format='json')
+        self.assertEqual(approved.status_code, 201, approved.data)
         saved = self.client.post(url, request, format='json')
         self.assertEqual(saved.status_code, 201, saved.data)
         self.assertEqual(self.client.post(url, request, format='json').status_code, 200)
@@ -38,6 +44,8 @@ class WipTransferTests(APITestCase):
         self.assertEqual(self.client.post(url, {**request, 'requestId': str(uuid4()), 'quantity': '6'}, format='json').status_code, 400)
         entry = SharedEntry.objects.get(pk='work-in-progress')
         self.assertEqual(len(entry.content[0]['transfers']), 1)
+        self.assertEqual(entry.content[0]['approvalStatus'], 'Approved')
+        self.assertEqual([event['outcome'] for event in entry.content[0]['approvalHistory']], ['Pending', 'Approved'])
         forged = self.client.put('/api/erp/shared-entries/work-in-progress/', {
             'content': [row], 'commandId': str(uuid4()), 'expectedVersion': entry.version,
         }, format='json')
