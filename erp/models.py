@@ -56,6 +56,22 @@ class Unit(Record):
         return f'{self.code} - {self.name}'
 
 
+class WipMonthlySnapshot(models.Model):
+    month = models.DateField()
+    as_of = models.DateField()
+    unit = models.CharField(max_length=30, default='kg')
+    material_group = models.CharField(max_length=20, choices=[('Virgin', 'Virgin'), ('Reprocessed', 'Reprocessed')])
+    details = models.JSONField(default=list)
+    rates = models.JSONField(default=dict)
+    version = models.PositiveBigIntegerField(default=1)
+    updated_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-month', 'material_group']
+        constraints = [models.UniqueConstraint(fields=['month', 'material_group'], name='wip_month_group_unique')]
+
+
 class Supplier(Record):
     name = models.CharField(max_length=200)
     code = models.CharField(max_length=40, unique=True)

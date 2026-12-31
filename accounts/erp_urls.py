@@ -13,6 +13,7 @@ from quotations.wip_products import QuotationWipProducts
 from erp.purchases import PurchaseOrderViewSet
 from erp.finished_stock import FinishedStockSnapshot
 from erp.wip_transfer import WipTransfer
+from erp.wip_monthly import WipMonthly
 from erp.finished_cop import FinishedCOP
 from erp.finished_stock_editor import FinishedStockEditor
 from erp.finished_stock_corrections import FinishedStockCorrection
@@ -79,6 +80,8 @@ urlpatterns = [
     path('finished-stock/', FinishedStockSnapshot.as_view()),
     path('quotation-wip-products/', QuotationWipProducts.as_view()),
     path('work-in-progress/transfers/', WipTransfer.as_view()),
+    path('work-in-progress/monthly/', WipMonthly.as_view()),
+    path('work-in-progress/monthly/<int:pk>/', WipMonthly.as_view()),
     path('finished-stock/corrections/', FinishedStockCorrection.as_view()),
     path('finished-stock/cop/', FinishedCOP.as_view()),
     path('finished-stock/items/<str:pk>/', FinishedStockEditor.as_view()),
