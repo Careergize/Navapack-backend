@@ -21,7 +21,7 @@ COMMERCIAL = {'admin', 'receptionist', 'accounts', 'production_manager', 'projec
 ALL = MANAGEMENT | QC | {'receptionist', 'store_keeper', 'production_operator', 'recycling_operator'}
 # (read roles, write roles, root content type)
 SCOPES = {
-    'work-in-progress': ({'admin'}, {'admin'}, list),
+    'work-in-progress': ({'admin', 'project_manager', 'production_manager'}, {'admin'}, list),
     'labour-job-entries': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'inhouse-waste-entries': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
     'inhouse-waste-items': ({'admin', 'accounts', 'store_keeper', 'recycling_operator', 'production_manager', 'project_manager'}, {'admin', 'accounts', 'store_keeper', 'recycling_operator'}, list),
@@ -45,6 +45,8 @@ SCOPES = {
     'production-level-rates': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-price-settings': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, dict),
     'rm-prices': (MANAGEMENT | {'receptionist', 'store_keeper'}, {'admin', 'accounts'}, list),
+    # Anyone signed in may set the first daily rate. Corrections remain limited
+    # to the finance roles and are appended as an auditable revision.
     'exchange-rates': (ALL, {'admin', 'accounts'}, list),
     'finished-cop-settings': (ALL, {'admin', 'accounts'}, dict),
     'commercial-prospects': (COMMERCIAL, COMMERCIAL, list),
@@ -72,6 +74,10 @@ def role(user):
 
 def permitted(user, roles, capability='view_sharedentry'):
     return user.is_active and (user.is_superuser or role(user) in roles) and user.has_perm('erp.' + capability)
+
+
+def can_set_daily_exchange_rate(user):
+    return user.is_active and user.is_authenticated
 
 
 def canonical(content):
@@ -235,6 +241,9 @@ def validate_content(key, content, previous, user):
                 require(entry.get('quotationSource') == old['quotationSource'], 'Retain the source quotation reference.')
             transfers = old.get('transfers', [])
             require(entry.get('transfers', []) == transfers, 'Use the WIP transfer action to post completed stock.')
+            require(entry.get('approvalStatus', 'Draft') == old.get('approvalStatus', 'Draft')
+                    and entry.get('approvalHistory', []) == old.get('approvalHistory', []),
+                    'Use the WIP review action to change approval status.')
             if transfers:
                 require(all(entry.get(field) == old.get(field) for field in ('finishedProductId', 'unit', 'quantity')),
                         'The product, unit and batch quantity are locked after a transfer.')
@@ -319,6 +328,8 @@ def validate_content(key, content, previous, user):
                     raise ValueError()
                 if row['currency'] not in {'USD', 'NGN', 'GHS', 'ZAR'} or not isinstance(row['id'], str) or not row['id']:
                     raise ValueError()
+                if row.get('targetCurrency', 'UGX') != 'UGX':
+                    raise ValueError()
             except (KeyError, ValueError, TypeError, AssertionError):
                 raise serializers.ValidationError('Provide an ID, supported currency, valid date and positive exchange rate.')
         ids = [row['id'] for row in content]
@@ -327,6 +338,20 @@ def validate_content(key, content, previous, user):
         current = {row['id']: row for row in content}
         if any(current.get(row['id']) != row for row in previous or []):
             raise serializers.ValidationError('Recorded exchange rates are immutable. Append a new rate.')
+        previous_rows = previous or []
+        new_rows = [row for row in content if row['id'] not in {old['id'] for old in previous_rows}]
+        new_day_keys = [(row['currency'], row.get('targetCurrency', 'UGX'), row['date']) for row in new_rows]
+        if len(set(new_day_keys)) != len(new_day_keys):
+            raise serializers.ValidationError('Save one rate per currency and date in each update.')
+        for row in new_rows:
+            same_day = [old for old in previous_rows if old['currency'] == row['currency']
+                        and old.get('targetCurrency', 'UGX') == row.get('targetCurrency', 'UGX')
+                        and old['date'] == row['date']]
+            if same_day:
+                correction_of = row.get('correctionOf')
+                authorized = user.is_superuser or role(user) in {'admin', 'accounts'}
+                if not authorized or correction_of not in {old['id'] for old in same_day}:
+                    raise serializers.ValidationError('A rate is already saved for this date. Ask Accounts or an admin to append a correction.')
     if key == 'finished-cop-settings':
         from decimal import Decimal, InvalidOperation
         from .models import FinishedStockItem
@@ -365,17 +390,20 @@ class SharedEntries(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        keys = [key for key, (read, _, _) in SCOPES.items() if permitted(request.user, read)]
+        keys = [key for key, (read, _, _) in SCOPES.items()
+                if (key == 'exchange-rates' and can_set_daily_exchange_rate(request.user)) or permitted(request.user, read)]
         stored_keys = [f'{key}:{request.user.pk}' if key == 'quotation-workspace' else key for key in keys]
         return Response({'entries': [entry_data(row) for row in SharedEntry.objects.filter(key__in=stored_keys)],
-                         'readable': keys, 'writable': [key for key in keys if permitted(request.user, SCOPES[key][1], 'change_sharedentry')]})
+                         'readable': keys, 'writable': [key for key in keys if
+                             (key == 'exchange-rates' and can_set_daily_exchange_rate(request.user))
+                             or permitted(request.user, SCOPES[key][1], 'change_sharedentry')]})
 
 
 class SharedEntryDetail(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def put(self, request, key):
-        if key not in SCOPES or not permitted(request.user, SCOPES[key][1], 'change_sharedentry'):
+        if key not in SCOPES or not (key == 'exchange-rates' and can_set_daily_exchange_rate(request.user)) and not permitted(request.user, SCOPES[key][1], 'change_sharedentry'):
             raise PermissionDenied('Your account cannot write this shared record.')
         body = request.data
         try:
@@ -389,16 +417,22 @@ class SharedEntryDetail(APIView):
         if key == 'inventory-ledger':
             from .operational_records import normalize_stock_receipt_references
             content = normalize_stock_receipt_references(content, request.user)
-        digest = canonical(content)
         stored_key = f'{key}:{request.user.pk}' if key == 'quotation-workspace' else key
         try:
             with transaction.atomic():
+                entry = SharedEntry.objects.select_for_update().filter(pk=stored_key).first()
+                previous_content = entry.content if entry else None
+                if key == 'exchange-rates' and isinstance(content, list):
+                    old_ids = {row.get('id') for row in previous_content or [] if isinstance(row, dict)}
+                    actor_name = request.user.get_full_name() or request.user.get_username()
+                    content = [{**row, 'enteredBy': actor_name} if isinstance(row, dict) and row.get('id') not in old_ids else row
+                               for row in content]
+                digest = canonical(content)
                 receipt = EntryRevision.objects.filter(command_id=command).first()
                 if receipt:
                     if receipt.entry_id != stored_key or receipt.actor_id != request.user.pk or receipt.content_hash != digest:
                         return Response({'detail': 'This command ID was already used for different data.'}, status=409)
                     return Response({'key': key, 'version': receipt.version, 'commandId': str(command)})
-                entry = SharedEntry.objects.select_for_update().filter(pk=stored_key).first()
                 if version != (entry.version if entry else 0):
                     return Response({'detail': 'Another user changed this record. Export your pending entry and reload before reapplying it.'}, status=409)
                 try:
@@ -406,7 +440,6 @@ class SharedEntryDetail(APIView):
                 except (KeyError, TypeError, ValueError, AttributeError, StopIteration, OverflowError):
                     raise serializers.ValidationError('Complete the required record fields with valid types and references.')
                 next_version = version + 1
-                previous_content = entry.content if entry else None
                 if entry:
                     # Compare-and-swap also protects engines without row locks.
                     from django.utils import timezone

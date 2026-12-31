@@ -399,6 +399,10 @@ def validated_order_total(data):
         fail('Complete customer, marketing person, customer type and currency.')
     dated(data.get('date'))
     tax = number(data.get('taxRate'))
+    if 'vatEnabled' in data and not isinstance(data['vatEnabled'], bool):
+        fail('VAT selection must be true or false.')
+    if data.get('vatEnabled') is False:
+        tax = Decimal(0)
     if tax > 100:
         fail('Tax cannot exceed 100%.')
     items = data.get('items', [])
@@ -470,7 +474,7 @@ class Orders(APIView):
             if item['fulfillmentSource'] == 'manufacturing':
                 validate_existing_manufacturing_item(item)
         order = WorkflowOrder.objects.create(request_id=key, data={}, created_by=request.user)
-        stored = {key: deepcopy(data[key]) for key in ('customerName', 'customerId', 'date', 'marketingPersonName', 'customerType', 'requisitionOrder', 'items', 'currency', 'taxRate', 'commercialPricing', 'quotationId', 'quotationRevisionId', 'quotationNumber', 'quotationRevision', 'prospectId', 'customerContact', 'commercialTerms') if key in data}
+        stored = {key: deepcopy(data[key]) for key in ('customerName', 'customerId', 'date', 'marketingPersonName', 'customerType', 'requisitionOrder', 'items', 'currency', 'taxRate', 'vatEnabled', 'commercialPricing', 'quotationId', 'quotationRevisionId', 'quotationNumber', 'quotationRevision', 'prospectId', 'customerContact', 'commercialTerms') if key in data}
         stored.update(id='wf-order-' + str(order.pk), orderNumber=f'SO-W{order.pk:05d}', status='Draft', jobCardIds=[],
                       orderTotal=order_total, entryRequest=original,
                       createdBy=request.user.pk, persistedWorkflow=True)
