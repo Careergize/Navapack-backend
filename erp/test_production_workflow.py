@@ -310,6 +310,14 @@ class ProductionWorkflowTests(TestCase):
         stage = {**self.model['routing'][0], 'assignedOperatorId': str(operator.pk)}
         saved = route([stage])[0]
         self.assertEqual(saved['assignedOperatorName'], operator.username)
+        named = route([{**self.model['routing'][0], 'assignedOperatorName': operator.username,
+                        'expectedOutput': 90, 'expectedWasteQuantity': 10}])[0]
+        self.assertEqual(named['assignedOperatorId'], str(operator.pk))
+        self.assertEqual(named['expectedOutput'], 90)
+        self.assertEqual(named['expectedWasteQuantity'], 10)
+        external = route([{**self.model['routing'][0], 'assignedOperatorName': 'Shift operator'}])[0]
+        self.assertEqual(external['assignedOperatorName'], 'Shift operator')
+        self.assertFalse(external.get('assignedOperatorId'))
         operator.is_active = False
         operator.save()
         from rest_framework.exceptions import ValidationError

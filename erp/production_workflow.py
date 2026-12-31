@@ -101,6 +101,15 @@ def route(stages, require_units=True):
         if len(str(original['name'])) > 150:
             fail('Process names cannot exceed 150 characters.')
         stage = {key: deepcopy(original[key]) for key in ('name', 'department', 'inputUnit', 'outputUnit', 'wasteUnit', 'machine', 'machineId', 'processId', 'instructions', 'qcTemplateIds', 'assignedOperatorId', 'assignedOperatorName') if key in original}
+        if 'assignedOperatorName' in stage:
+            stage['assignedOperatorName'] = serializers.CharField(max_length=150, allow_blank=True).run_validation(stage['assignedOperatorName'] or '')
+        if stage.get('assignedOperatorName') and not stage.get('assignedOperatorId'):
+            name = stage['assignedOperatorName'].casefold()
+            matches = [user for user in get_user_model().objects.filter(is_active=True)
+                       if user.effective_role in ('production_operator', 'production_manager', 'admin')
+                       and (user.get_full_name() or user.username).strip().casefold() == name]
+            if len(matches) == 1:
+                stage['assignedOperatorId'] = str(matches[0].pk)
         if stage.get('assignedOperatorId'):
             operator = get_user_model().objects.filter(pk=stage['assignedOperatorId'], is_active=True).first()
             if not operator or operator.effective_role not in ('production_operator', 'production_manager', 'admin'):
@@ -122,7 +131,7 @@ def route(stages, require_units=True):
             stage['machine'] = machine.name
         stage.update(id=str(original.get('id') or uuid4()), sequence=index + 1, required=bool(original.get('required', True)), kind='production',
                      status='Pending', inputQuantity=None, outputQuantity=None, wasteQuantity=None, operator='', remarks='')
-        for key in ('expectedInput', 'expectedOutput', 'plannedWastePercent'):
+        for key in ('expectedInput', 'expectedOutput', 'expectedWasteQuantity', 'plannedWastePercent'):
             if original.get(key) is not None:
                 stage[key] = float(number(original[key]))
         if stage.get('plannedWastePercent', 0) > 100:
@@ -219,7 +228,7 @@ def allocate(order, user, source=None, request_id=None):
         materials = requirements(model, item)
         scale = number(item['quantity'], True) / number(model.get('productionBatchQuantity', model.get('batchQuantity')), True)
         for stage in stages:
-            for key in ('expectedInput', 'expectedOutput'):
+            for key in ('expectedInput', 'expectedOutput', 'expectedWasteQuantity'):
                 if key in stage and not custom_route:
                     stage[key] = float(number(stage[key]) * scale)
         due = item.get('requiredDate')
