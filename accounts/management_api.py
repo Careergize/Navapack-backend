@@ -1,5 +1,8 @@
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.models import Permission
 from rest_framework import permissions, serializers, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
 from .models import Role, User
 
 
@@ -9,9 +12,37 @@ class IsSuperuser(permissions.BasePermission):
 
 
 class RoleSerializer(serializers.ModelSerializer):
+    code = serializers.RegexField(r'^[a-z][a-z0-9_]{0,31}$', max_length=32)
+    permissions = serializers.PrimaryKeyRelatedField(
+        queryset=Permission.objects.all(), many=True, required=False
+    )
+
     class Meta:
         model = Role
-        fields = ('id', 'code', 'name', 'is_active')
+        fields = ('id', 'code', 'name', 'is_active', 'permissions')
+
+    def validate_code(self, value):
+        if self.instance and value != self.instance.code:
+            raise serializers.ValidationError('The role code cannot be changed after creation.')
+        if not self.instance and Role.objects.filter(code__iexact=value).exists():
+            raise serializers.ValidationError('This role code already exists.')
+        return value
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError('Enter a role name.')
+        others = Role.objects.filter(name__iexact=value)
+        if self.instance:
+            others = others.exclude(pk=self.instance.pk)
+        if others.exists():
+            raise serializers.ValidationError('A role with this name already exists.')
+        return value
+
+    def validate_is_active(self, value):
+        if not value and self.instance and self.instance.users.filter(is_active=True).exists():
+            raise serializers.ValidationError('Reassign active users before deactivating this role.')
+        return value
 
 
 class ManagedUserSerializer(serializers.ModelSerializer):
@@ -45,10 +76,22 @@ class ManagedUserSerializer(serializers.ModelSerializer):
         return instance
 
 
-class RoleViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = Role.objects.filter(is_active=True)
+class RoleViewSet(viewsets.ModelViewSet):
+    queryset = Role.objects.prefetch_related('permissions').all()
     serializer_class = RoleSerializer
     permission_classes = [IsSuperuser]
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
+
+    @action(detail=False, methods=['get'], url_path='available-permissions')
+    def available_permissions(self, request):
+        rows = Permission.objects.select_related('content_type').order_by(
+            'content_type__app_label', 'content_type__model', 'codename'
+        )
+        return Response([{
+            'id': row.pk, 'name': row.name,
+            'app': row.content_type.app_label, 'model': row.content_type.model,
+            'code': row.codename,
+        } for row in rows])
 
 
 class ManagedUserViewSet(viewsets.ModelViewSet):

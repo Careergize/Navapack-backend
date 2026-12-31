@@ -16,7 +16,7 @@ class RoleCode(models.TextChoices):
 
 
 class Role(models.Model):
-    code = models.CharField(max_length=32, choices=RoleCode.choices, unique=True)
+    code = models.CharField(max_length=32, unique=True)
     name = models.CharField(max_length=100)
     is_active = models.BooleanField(default=True)
     permissions = models.ManyToManyField(Permission, blank=True, related_name='erp_roles')
