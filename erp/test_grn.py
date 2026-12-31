@@ -29,6 +29,7 @@ class GRNTests(TestCase):
         return [row for row in self.client.get('/api/erp/finished-stock/').data['receipts'] if row.get('purchaseOrderId') == str(self.po['id'])]
 
     def test_accounting_purchase_order_appears_in_grn_and_receipt_fulfils_same_order(self):
+        from accounting.models import PostingEvent
         from accounting.stock_models import StockEntry, StockOrder
         from inventory.models import RawMaterial, RawMovement
 
@@ -59,7 +60,10 @@ class GRNTests(TestCase):
         account_stock_order = StockOrder.objects.get(pk=account_order.data['id'])
         entry = StockEntry.objects.get(order=account_stock_order)
         self.assertEqual(entry.quantity, Decimal('6'))
-        self.assertEqual(RawMovement.objects.get(id=f"grn:{saved.data['lines'][0]['id']}").quantity, Decimal('6'))
+        movement_id = f"grn:{saved.data['lines'][0]['id']}"
+        self.assertEqual(RawMovement.objects.get(id=movement_id).quantity, Decimal('6'))
+        self.assertEqual(StockEntry.objects.filter(order=account_stock_order).count(), 1)
+        self.assertFalse(PostingEvent.objects.filter(source=f'raw-movement:{movement_id}').exists())
 
     def test_preexisting_accounting_purchase_order_is_backfilled_into_grn_options(self):
         from accounting.models import Party
