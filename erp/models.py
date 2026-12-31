@@ -64,6 +64,8 @@ class WipMonthlySnapshot(models.Model):
     details = models.JSONField(default=list)
     rates = models.JSONField(default=dict)
     costing = models.JSONField(default=dict)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    deleted_by = models.ForeignKey('accounts.User', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
     version = models.PositiveBigIntegerField(default=1)
     updated_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
     updated_at = models.DateTimeField(auto_now=True)

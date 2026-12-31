@@ -67,3 +67,20 @@ class WipMonthlyTests(APITestCase):
         self.assertEqual(saved.status_code, 200, saved.data)
         self.assertEqual(saved.data['costing'], response.data['costing'])
         self.assertTrue(self.client.get(self.url + 'capabilities/').data['costing'])
+
+    def test_delete_and_restore_preserve_data_and_check_version(self):
+        saved = self.client.post(self.url, self.payload, format='json').data
+        url = f"{self.url}{saved['id']}/"
+        self.assertEqual(self.client.delete(url + '?version=2').status_code, 409)
+        response = self.client.delete(url + '?version=1')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.client.get(self.url).data, [])
+        archived = self.client.get(self.url, {'deleted': 'true'}).data
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(archived[0]['details'], saved['details'])
+        self.assertEqual(self.client.put(url, {**self.payload, 'version': 2}, format='json').status_code, 404)
+        self.assertEqual(self.client.post(url + 'restore/', {'version': 1}, format='json').status_code, 409)
+        restored = self.client.post(url + 'restore/', {'version': 2}, format='json')
+        self.assertEqual(restored.status_code, 200, restored.data)
+        self.assertEqual(restored.data['version'], 3)
+        self.assertEqual(restored.data['details'], saved['details'])

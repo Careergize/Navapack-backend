@@ -2,6 +2,7 @@
 from decimal import Decimal, localcontext
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import permissions, serializers
 from rest_framework.exceptions import PermissionDenied, NotFound
 from rest_framework.response import Response
@@ -95,6 +96,7 @@ def snapshot_data(row):
             'group': row.material_group, 'unit': row.unit, 'version': row.version,
             'details': row.details, 'rates': row.rates, 'summary': summary,
             'costing': row.costing, 'costSummary': cost_summary,
+            'deletedAt': row.deleted_at.isoformat() if row.deleted_at else None,
             'totalQuantity': str(total_qty), 'totalValue': str(total_value),
             'updatedAt': row.updated_at.isoformat()}
 
@@ -110,11 +112,12 @@ class WipMonthly(APIView):
     def get(self, request, pk=None):
         self.check_access(request)
         if pk is not None:
-            row = WipMonthlySnapshot.objects.filter(pk=pk).first()
+            row = WipMonthlySnapshot.objects.filter(pk=pk, deleted_at__isnull=True).first()
             if not row:
                 raise NotFound()
             return Response(snapshot_data(row))
-        return Response([snapshot_data(row) for row in WipMonthlySnapshot.objects.all()])
+        deleted = request.query_params.get('deleted') == 'true'
+        return Response([snapshot_data(row) for row in WipMonthlySnapshot.objects.filter(deleted_at__isnull=not deleted)])
 
     def post(self, request):
         return self.save_snapshot(request)
@@ -133,7 +136,7 @@ class WipMonthly(APIView):
             if data['version'] != 0:
                 return Response({'detail': 'Reload the monthly snapshots before saving.'}, status=409)
             if WipMonthlySnapshot.objects.filter(month=month, material_group=data['group']).exists():
-                return Response({'detail': 'This month and group already exist. Open the saved snapshot to edit.'}, status=409)
+                return Response({'detail': 'This month and group already exist. Open the saved entry or restore it from Deleted entries.'}, status=409)
             try:
                 with transaction.atomic():
                     row = WipMonthlySnapshot.objects.create(month=month, material_group=data['group'],
@@ -142,7 +145,7 @@ class WipMonthly(APIView):
             except IntegrityError:
                 return Response({'detail': 'This month and group already exist. Reload before saving.'}, status=409)
         else:
-            row = WipMonthlySnapshot.objects.select_for_update().filter(pk=pk).first()
+            row = WipMonthlySnapshot.objects.select_for_update().filter(pk=pk, deleted_at__isnull=True).first()
             if not row:
                 raise NotFound()
             if row.version != data['version']:
@@ -156,10 +159,44 @@ class WipMonthly(APIView):
             row.save()
         return Response(snapshot_data(row), status=201 if pk is None else 200)
 
+    @transaction.atomic
+    def delete(self, request, pk):
+        self.check_access(request, write=True)
+        version = serializers.IntegerField(min_value=1).run_validation(request.query_params.get('version'))
+        row = WipMonthlySnapshot.objects.select_for_update().filter(pk=pk, deleted_at__isnull=True).first()
+        if not row:
+            raise NotFound()
+        if row.version != version:
+            return Response({'detail': 'This WIP entry changed. Reload before deleting.'}, status=409)
+        row.deleted_at, row.deleted_by = timezone.now(), request.user
+        row.version += 1
+        row.updated_by = request.user
+        row.save()
+        return Response(snapshot_data(row))
+
+
+class WipMonthlyRestore(WipMonthly):
+    http_method_names = ['post', 'options']
+
+    @transaction.atomic
+    def post(self, request, pk):
+        self.check_access(request, write=True)
+        version = serializers.IntegerField(min_value=1).run_validation(request.data.get('version'))
+        row = WipMonthlySnapshot.objects.select_for_update().filter(pk=pk, deleted_at__isnull=False).first()
+        if not row:
+            raise NotFound()
+        if row.version != version:
+            return Response({'detail': 'This WIP entry changed. Reload before restoring.'}, status=409)
+        row.deleted_at, row.deleted_by = None, None
+        row.version += 1
+        row.updated_by = request.user
+        row.save()
+        return Response(snapshot_data(row))
+
 
 class WipMonthlyCapabilities(WipMonthly):
     http_method_names = ['get', 'head', 'options']
 
     def get(self, request):
         self.check_access(request)
-        return Response({'costing': True})
+        return Response({'costing': True, 'deletion': True})
