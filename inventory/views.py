@@ -36,7 +36,9 @@ def plan_data(p):
             'monthly': float(p.monthly), 'days': p.days, 'lead': p.lead, 'comment': p.comment,
             'orderStatus': p.order_status, 'orderedOn': p.ordered_on.isoformat() if p.ordered_on else None,
             'arrivedOn': p.arrived_on.isoformat() if p.arrived_on else None,
-            'deliveries': [{'id': str(d.pk), 'supplier': d.supplier, 'date': d.expected_date.isoformat(), 'quantity': float(d.quantity)}
+            'deliveries': [{'id': str(d.pk), 'supplier': d.supplier, 'date': d.expected_date.isoformat(), 'quantity': float(d.quantity),
+                            'purchaseQuantity': float(d.purchase_quantity if d.purchase_quantity is not None else d.quantity),
+                            'purchaseUnit': d.purchase_unit or p.material.unit, 'reference': d.reference}
                            for d in p.expected_deliveries.all()], 'version': p.version}
 
 
@@ -185,6 +187,9 @@ class DeliveryInput(serializers.Serializer):
     supplier = serializers.CharField(max_length=250)
     date = serializers.DateField()
     quantity = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=Decimal('0.000001'))
+    purchaseQuantity = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=Decimal('0.000001'), required=False)
+    purchaseUnit = serializers.CharField(max_length=30, required=False)
+    reference = serializers.CharField(max_length=150, allow_blank=True, required=False, default='')
 
 
 class PlanInput(serializers.Serializer):
@@ -219,10 +224,23 @@ class ProcurementPlanSave(APIView):
         s = PlanInput(data=request.data)
         s.is_valid(raise_exception=True)
         v = s.validated_data
-        deliveries = sorted([{'id': str(d['id']), 'supplier': d['supplier'], 'date': d['date'].isoformat(), 'quantity': float(d['quantity'])} for d in v['deliveries']], key=lambda d: (d['date'], d['id']))
         with transaction.atomic():
             material = get_object_or_404(RawMaterial.objects.select_for_update(), pk=material_id)
             plan = ProcurementPlan.objects.filter(material=material).first()
+            deliveries = []
+            for delivery in v['deliveries']:
+                purchase_unit = delivery.get('purchaseUnit', material.unit)
+                purchase_quantity = delivery.get('purchaseQuantity', delivery['quantity'])
+                factor = Decimal(1000) if material.unit.lower() == 'kg' and purchase_unit == 'MT' else Decimal(1)
+                if purchase_unit not in ([material.unit, 'MT'] if material.unit.lower() == 'kg' else [material.unit]):
+                    raise serializers.ValidationError({'deliveries': 'Purchase unit must match the material unit or use MT for a kg material.'})
+                if (purchase_quantity * factor).quantize(Decimal('0.000001')) != delivery['quantity']:
+                    raise serializers.ValidationError({'deliveries': 'Purchase quantity and unit must match the planned quantity in the material stock unit.'})
+                deliveries.append({'id': str(delivery['id']), 'supplier': delivery['supplier'],
+                                   'date': delivery['date'].isoformat(), 'quantity': float(delivery['quantity']),
+                                   'purchaseQuantity': float(purchase_quantity), 'purchaseUnit': purchase_unit,
+                                   'reference': delivery['reference']})
+            deliveries.sort(key=lambda d: (d['date'], d['id']))
             fields = {k: v[k] for k in ['monthly', 'days', 'lead', 'comment']}
             fields['stock_in_store'] = v.get('stock', plan.stock_in_store if plan else None)
             fields['as_of_date'] = v.get('asOfDate', plan.as_of_date if plan else timezone.localdate())
@@ -258,12 +276,17 @@ class ProcurementPlanSave(APIView):
             for delivery in v['deliveries']:
                 row, created = ProcurementDelivery.objects.get_or_create(pk=delivery['id'], defaults={
                     'plan': plan, 'supplier': delivery['supplier'], 'expected_date': delivery['date'], 'quantity': delivery['quantity'],
+                    'purchase_quantity': delivery.get('purchaseQuantity', delivery['quantity']),
+                    'purchase_unit': delivery.get('purchaseUnit', material.unit), 'reference': delivery['reference'],
                     'created_by': request.user, 'updated_by': request.user})
                 if not created:
                     row.supplier = delivery['supplier']
                     row.expected_date = delivery['date']
                     row.quantity = delivery['quantity']
+                    row.purchase_quantity = delivery.get('purchaseQuantity', delivery['quantity'])
+                    row.purchase_unit = delivery.get('purchaseUnit', material.unit)
+                    row.reference = delivery['reference']
                     row.updated_by = request.user
-                    row.save(update_fields=['supplier', 'expected_date', 'quantity', 'updated_by', 'updated_at'])
+                    row.save(update_fields=['supplier', 'expected_date', 'quantity', 'purchase_quantity', 'purchase_unit', 'reference', 'updated_by', 'updated_at'])
             ProcurementPlanRevision.objects.create(plan=plan, version=plan.version, snapshot=plan_data(plan), changed_by=request.user)
             return Response(plan_data(plan))
