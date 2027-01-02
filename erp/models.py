@@ -127,7 +127,7 @@ class JobCard(Record):
 
 
 def purchase_number():
-    return 'PO-' + uuid.uuid4().hex.upper()
+    return 'PO-' + uuid.uuid4().hex[:12].upper()
 
 
 class PurchaseOrder(Record):
