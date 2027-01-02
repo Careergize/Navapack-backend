@@ -34,6 +34,8 @@ def plan_data(p):
             'stock': None if p.stock_in_store is None else float(p.stock_in_store), 'asOfDate': p.as_of_date.isoformat(),
             'currentStock': None if p.stock_in_store is None else float(p.remaining_stock()),
             'monthly': float(p.monthly), 'days': p.days, 'lead': p.lead, 'comment': p.comment,
+            'orderStatus': p.order_status, 'orderedOn': p.ordered_on.isoformat() if p.ordered_on else None,
+            'arrivedOn': p.arrived_on.isoformat() if p.arrived_on else None,
             'deliveries': [{'id': str(d.pk), 'supplier': d.supplier, 'date': d.expected_date.isoformat(), 'quantity': float(d.quantity)}
                            for d in p.expected_deliveries.all()], 'version': p.version}
 
@@ -192,6 +194,9 @@ class PlanInput(serializers.Serializer):
     monthly = serializers.DecimalField(max_digits=20, decimal_places=6, min_value=0)
     days = serializers.IntegerField(min_value=1, max_value=31)
     lead = serializers.IntegerField(min_value=0, max_value=3650)
+    orderStatus = serializers.ChoiceField(choices=ProcurementPlan.OrderStatus.choices, required=False)
+    orderedOn = serializers.DateField(required=False, allow_null=True)
+    arrivedOn = serializers.DateField(required=False, allow_null=True)
     comment = serializers.CharField(max_length=5000, allow_blank=True)
     deliveries = DeliveryInput(many=True, max_length=100)
 
@@ -221,6 +226,18 @@ class ProcurementPlanSave(APIView):
             fields = {k: v[k] for k in ['monthly', 'days', 'lead', 'comment']}
             fields['stock_in_store'] = v.get('stock', plan.stock_in_store if plan else None)
             fields['as_of_date'] = v.get('asOfDate', plan.as_of_date if plan else timezone.localdate())
+            fields['order_status'] = v.get('orderStatus', plan.order_status if plan else ProcurementPlan.OrderStatus.AUTOMATIC)
+            fields['ordered_on'] = v.get('orderedOn', plan.ordered_on if plan else None)
+            fields['arrived_on'] = v.get('arrivedOn', plan.arrived_on if plan else None)
+            status, ordered, arrived = fields['order_status'], fields['ordered_on'], fields['arrived_on']
+            if status == 'automatic' and (ordered or arrived):
+                raise serializers.ValidationError('Automatic status cannot have order or arrival dates.')
+            if status == 'ordered' and (not ordered or arrived):
+                raise serializers.ValidationError('Ordered status requires an order date and no arrival date.')
+            if status == 'arrived' and not arrived:
+                raise serializers.ValidationError('Arrived status requires an arrival date.')
+            if any(d and d > timezone.localdate() for d in (ordered, arrived)) or (ordered and arrived and arrived < ordered):
+                raise serializers.ValidationError('Order and arrival dates must be valid past or current dates, with arrival on or after the order.')
             # Identical retry succeeds even if its expected version is now stale.
             if plan and all(getattr(plan, k) == value for k, value in fields.items()) and plan_data(plan)['deliveries'] == deliveries:
                 return Response(plan_data(plan))

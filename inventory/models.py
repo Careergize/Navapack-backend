@@ -46,12 +46,20 @@ class RawMovement(models.Model):
 
 
 class ProcurementPlan(models.Model):
+    class OrderStatus(models.TextChoices):
+        AUTOMATIC = 'automatic', 'Automatic'
+        ORDERED = 'ordered', 'Ordered'
+        ARRIVED = 'arrived', 'Arrived'
+
     material = models.OneToOneField(RawMaterial, primary_key=True, on_delete=models.PROTECT)
     stock_in_store = models.DecimalField(max_digits=20, decimal_places=6, null=True)
     as_of_date = models.DateField(default=timezone.localdate)
     monthly = models.DecimalField(max_digits=20, decimal_places=6, default=0)
     days = models.PositiveSmallIntegerField(default=26)
     lead = models.PositiveSmallIntegerField(default=75)
+    order_status = models.CharField(max_length=12, choices=OrderStatus.choices, default=OrderStatus.AUTOMATIC)
+    ordered_on = models.DateField(null=True, blank=True)
+    arrived_on = models.DateField(null=True, blank=True)
     comment = models.TextField(blank=True)
     version = models.PositiveIntegerField(default=1)
     updated_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT)
