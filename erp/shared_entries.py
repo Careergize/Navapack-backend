@@ -5,6 +5,7 @@ No generic state key can bypass their authority gates.
 """
 import hashlib
 import json
+import re
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
@@ -58,6 +59,7 @@ SCOPES = {
     'master-items': (ALL, {'admin'}, list),
     'master-suppliers': (ALL, {'admin'}, list),
     'master-departments': (ALL, {'admin'}, list),
+    'master-currencies': (ALL, {'admin'}, list),
     # Durable editor work, scoped to its author. Canonical quotation submission,
     # approval and delivery remain on the existing quotation services.
     'quotation-workspace': (COMMERCIAL, COMMERCIAL, list),
@@ -95,6 +97,14 @@ def validate_content(key, content, previous, user):
         raise serializers.ValidationError('Invalid record structure.')
     if isinstance(content, list) and (len(content) > 10000 or any(not isinstance(row, dict) for row in content)):
         raise serializers.ValidationError('Records must be a list of objects (maximum 10,000).')
+    if key == 'master-currencies':
+        codes = [row.get('code') for row in content]
+        if (len(content) > 100 or len(codes) != len(set(codes))
+                or not {'UGX', 'USD'}.issubset({row.get('code') for row in content if row.get('active') is True})
+                or any(not isinstance(row.get('code'), str) or not re.fullmatch(r'[A-Z]{3}', row['code'])
+                       or not isinstance(row.get('name'), str) or not 1 <= len(row['name'].strip()) <= 100
+                       or type(row.get('active')) is not bool for row in content)):
+            raise serializers.ValidationError('Use unique three-letter codes, names and active flags. Keep UGX and USD.')
     if key == 'production-level-rates':
         import math
         fields = {'extruder', 'printing', 'slitting', 'bagMaking'}

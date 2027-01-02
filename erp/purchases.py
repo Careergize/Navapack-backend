@@ -2,10 +2,14 @@ from decimal import Decimal, localcontext
 import hashlib
 import json
 import uuid
+from io import BytesIO
+from xml.sax.saxutils import escape
 from django.db import transaction
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
+from rest_framework.decorators import action
 from .models import FinishedStockItem, PurchaseOrder, PurchaseOrderLine
 from .views import DraftRecordViewSet
 from .finished_stock import item_label
@@ -183,4 +187,44 @@ class PurchaseOrderViewSet(DraftRecordViewSet):
         sync_accounting_purchase_orders(request.user)
         response = super().list(request, *args, **kwargs)
         response.data['can_create'] = request.user.has_perm('erp.add_purchaseorder')
+        return response
+
+    @action(detail=True, methods=['get'], url_path='pdf')
+    def pdf(self, request, pk=None):
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
+        order = self.get_object()
+        data = self.get_serializer(order).data
+        styles = getSampleStyleSheet()
+        normal = styles['BodyText']
+        def cell(value):
+            return Paragraph(escape(str(value or '—')), normal)
+        story = [Paragraph('Purchase Order ' + escape(data['number']), styles['Title']),
+                 Paragraph('Order date: ' + escape(data['order_date']) + '    Currency: ' + escape(data['currency']), normal),
+                 Spacer(1, 12)]
+        for label, value in [('Supplier', data['supplier_name']), ('Reference', data['supplier_reference']),
+                             ('Contact', data['supplier_contact']), ('Supplier address', data['supplier_address']),
+                             ('Delivery address', data['delivery_address']), ('Expected delivery', data['delivery_date']),
+                             ('Payment terms', data['payment_terms']), ('Notes', data['notes'])]:
+            if value:
+                story.append(Paragraph('<b>' + label + ':</b> ' + escape(str(value)).replace('\n', '<br/>'), normal))
+        story.append(Spacer(1, 14))
+        rows = [[cell(value) for value in ['Item', 'Quantity', 'Unit', 'Unit price', 'Amount']]]
+        for line in data['lines']:
+            amount = Decimal(str(line['quantity'])) * Decimal(str(line['unit_price']))
+            rows.append([cell(line['description']), cell(line['quantity']), cell(line['unit']),
+                         cell(line['unit_price']), cell(f'{amount:.2f}')])
+        table = LongTable(rows, colWidths=[215, 65, 45, 75, 85], repeatRows=1)
+        table.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e8eef5')),
+                                   ('GRID', (0, 0), (-1, -1), .35, colors.HexColor('#ccd5df')),
+                                   ('VALIGN', (0, 0), (-1, -1), 'TOP')]))
+        story.append(table)
+        story.append(Spacer(1, 12))
+        story.append(Paragraph('<b>Total before tax: ' + escape(data['currency']) + ' ' + escape(str(data['total'])) + '</b>', normal))
+        output = BytesIO()
+        SimpleDocTemplate(output, pagesize=A4, leftMargin=45, rightMargin=45, topMargin=45, bottomMargin=45).build(story)
+        response = HttpResponse(output.getvalue(), content_type='application/pdf')
+        response['Content-Disposition'] = 'attachment; filename="purchase-order-' + str(order.pk) + '.pdf"'
         return response
