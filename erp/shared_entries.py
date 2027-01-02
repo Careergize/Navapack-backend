@@ -57,7 +57,7 @@ SCOPES = {
     'inventory-thresholds': (ALL, {'admin', 'production_manager', 'store_keeper'}, list),
     'inventory-pieces': (ALL, {'admin', 'store_keeper'}, dict),
     'master-items': (ALL, {'admin'}, list),
-    'master-suppliers': (ALL, {'admin'}, list),
+    'master-suppliers': (ALL, {'admin', 'store_keeper', 'project_manager', 'production_manager', 'accounts'}, list),
     'master-departments': (ALL, {'admin'}, list),
     'master-currencies': (ALL, {'admin'}, list),
     # Durable editor work, scoped to its author. Canonical quotation submission,

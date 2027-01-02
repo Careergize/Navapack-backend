@@ -91,6 +91,17 @@ class SharedEntryTests(APITestCase):
         self.client.force_authenticate(self.store)
         self.assertEqual(self.save('master-departments', [{'id': 'a', 'name': 'Printing'}]).status_code, 403)
 
+    def test_purchase_order_writer_can_save_supplier_details(self):
+        self.client.force_authenticate(self.store)
+        supplier = {'id': 'supplier-1', 'name': 'Sample Supplier', 'materialSupplied': '',
+                    'phone': '+256700000000', 'email': 'supplier@example.test',
+                    'address': 'Kampala', 'tin': 'TIN-123'}
+        response = self.save('master-suppliers', [supplier])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(SharedEntry.objects.get(pk='master-suppliers').content, [supplier])
+        self.client.force_authenticate(self.qc)
+        self.assertEqual(self.save('master-suppliers', [supplier], version=1).status_code, 403)
+
     def test_inactive_account_and_unknown_scope_fail_closed(self):
         self.assertEqual(self.save(key='unknown-ledger').status_code, 403)
         self.admin.is_active = False; self.admin.save()
